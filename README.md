@@ -1,22 +1,15 @@
 # osm-simonpct-fr
 
-Site de présentation de projets OpenStreetMap (`public/`), sans étape de build.
+Site de présentation de projets OpenStreetMap (`public/`) et pipeline de rendu (`pipeline/`).
 
     python3 -m http.server 8765 -d public
 
-## Mise à jour automatique (`.github/workflows/deploy.yml`)
+## GitHub Actions (`.github/workflows/deploy.yml`)
 
-À chaque push sur `main`, les deux cibles sont désactivées par défaut.
+À chaque push sur `main` et tous les jours : import de l'extrait Lorraine, rendu des
+tuiles de la gare de Nancy (zooms 15 à 21), archive `site` conservée 3 jours.
 
-**Cloudflare Pages** (rend le site public) : créer le projet Pages `osm-simonpct-fr`,
-ajouter les secrets `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`,
-puis la variable `CLOUDFLARE_ENABLED=true`.
+La publication Cloudflare Pages s'active avec le projet `osm-simonpct-fr`, les secrets
+`CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`, et la variable `CLOUDFLARE_ENABLED=true`.
 
-**Proxmox** : installer dans une VM ou un LXC un runner GitHub auto-hébergé avec
-le label `proxmox` (Settings → Actions → Runners), avec `rsync`,
-puis la variable `PROXMOX_ENABLED=true`. La copie arrive dans `~/osm-simonpct-fr`.
-Garder le dépôt privé tant que ce runner existe.
-
-Le pipeline de rendu (Straßenraumkarte) n'est pas encore dans ce dépôt.
-
-Données © les contributeurs OpenStreetMap (ODbL).
+Les tuiles ne sont pas versionnées. Données © les contributeurs OpenStreetMap (ODbL).
