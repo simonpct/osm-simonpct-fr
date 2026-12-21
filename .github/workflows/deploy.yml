@@ -1,0 +1,29 @@
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+jobs:
+  cloudflare:
+    # Inactif tant que la variable CLOUDFLARE_ENABLED ne vaut pas "true"
+    if: vars.CLOUDFLARE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy public --project-name=osm-simonpct-fr --branch=main
+  proxmox:
+    # Nécessite un runner GitHub auto-hébergé (label "proxmox") dans une VM ou un LXC
+    if: vars.PROXMOX_ENABLED == 'true'
+    runs-on: [self-hosted, proxmox]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copier la version à jour
+        run: rsync -a --delete --exclude .git ./ "$HOME/osm-simonpct-fr/"
