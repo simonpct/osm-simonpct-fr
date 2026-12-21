@@ -14,3 +14,7 @@ s'active avec les secrets `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`
 et la variable `CLOUDFLARE_ENABLED=true`.
 
 Les tuiles ne sont pas versionnées. Données © les contributeurs OpenStreetMap (ODbL).
+
+## Point d'étape
+
+Voir [docs/POINT-ETAPE-2026-12-22.md](docs/POINT-ETAPE-2026-12-22.md) : état du projet, emplacements des fichiers, méthodes et suite.

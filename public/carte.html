@@ -1,12 +1,30 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Straßenraumkarte · Nancy</title>
+<title>Straßenraumkarte · Grand Nancy</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>html,body,#map{height:100%;margin:0}#map{background:#ededed}</style></head><body><div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"></script>
 <script>
-const zone = L.latLngBounds([48.687717, 6.172814], [48.690082, 6.178973]);
-const map = L.map('map', {minZoom: 15, maxZoom: 21, maxBounds: zone.pad(1)}).setView(zone.getCenter(), 18);
-L.tileLayer('tiles/{z}/{x}/{y}.webp', {minZoom: 15, maxZoom: 21, bounds: zone,
-  attribution: '<a href="index.html">Mes projets</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · style <a href="https://github.com/osmberlin/strassenraumkarte">Straßenraumkarte</a>'}).addTo(map);
+// Métropole du Grand Nancy : une archive PMTiles unique (zooms 15 à 20) lue par requêtes partielles.
+// Tant que le fichier n'est pas en ligne, laisser METROPOLE_PMTILES vide : seule la gare s'affiche.
+const METROPOLE_PMTILES = 'https://tuiles.osm.simonpct.fr/metropole.pmtiles';
+
+const metropole = L.latLngBounds([48.6046, 6.0739], [48.7417, 6.2934]);
+const gare = L.latLngBounds([48.687717, 6.172814], [48.690082, 6.178973]);
+const attribution = '<a href="index.html">Mes projets</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · style <a href="https://github.com/osmberlin/strassenraumkarte">Straßenraumkarte</a>';
+
+const map = L.map('map', {minZoom: 15, maxZoom: 21, maxBounds: metropole.pad(0.1)})
+  .setView(gare.getCenter(), 18);
+
+if (METROPOLE_PMTILES) {
+  // maxNativeZoom 20 : le zoom 21 agrandit la tuile 20 hors de la gare
+  pmtiles.leafletRasterLayer(new pmtiles.PMTiles(METROPOLE_PMTILES),
+    {minZoom: 15, maxZoom: 21, maxNativeZoom: 20, bounds: metropole, attribution}).addTo(map);
+}
+
+// La gare, rendue chaque jour jusqu'au zoom 21, complète la métropole : seul le zoom 21 s'y ajoute,
+// les zooms 15 à 20 viennent de la métropole (pas de rupture de style entre les deux).
+L.tileLayer('tiles/{z}/{x}/{y}.webp', {minZoom: METROPOLE_PMTILES ? 21 : 15, maxZoom: 21, bounds: gare,
+  attribution: METROPOLE_PMTILES ? '' : attribution}).addTo(map);
 </script></body></html>

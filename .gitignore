@@ -6,3 +6,5 @@ pipeline/data/osm/
 pipeline/logs/
 __pycache__/
 public/tiles/
+metropole/
+pipeline/style/strassenraumkarte-gare.qgz

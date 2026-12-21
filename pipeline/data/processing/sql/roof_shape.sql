@@ -951,9 +951,9 @@ JOIN roof_mass AS m
 JOIN roof_facet AS b
   ON b.mass_id = a.mass_id
  AND b.facet_id > a.facet_id
- AND ST_Intersects(a.geom, b.geom)
+ AND pg_temp.roof_safe_intersects(a.geom, b.geom)
 CROSS JOIN LATERAL ST_Dump(
-    ST_LineMerge(ST_CollectionExtract(ST_Intersection(a.geom, b.geom), 2))
+    ST_LineMerge(ST_CollectionExtract(ST_Intersection(a.geom, b.geom, 0.001), 2))
 ) AS d
 WHERE ST_GeometryType(d.geom) = 'ST_LineString'
   AND ST_Length(d.geom) > 0;

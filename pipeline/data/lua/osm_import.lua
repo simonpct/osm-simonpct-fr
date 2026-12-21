@@ -350,6 +350,7 @@ local layers = {
             'pattern',
             'arrow',
             'symbol',
+            'inscription',
             'width',
             'length',
             'colour',
