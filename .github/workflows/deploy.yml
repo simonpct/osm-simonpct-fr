@@ -23,7 +23,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends postgresql postgresql-postgis osm2pgsql osmium-tool \
-            python3-pil python3-psycopg2 curl ca-certificates fonts-open-sans rsync
+            python3-pil python3-psycopg2 curl ca-certificates fonts-open-sans rsync qt6-image-formats-plugins
       - name: Démarrer PostgreSQL (port 5433)
         run: |
           conf=$(dirname "$(ls /etc/postgresql/*/main/postgresql.conf)")
