@@ -9,7 +9,8 @@ Site de présentation de projets OpenStreetMap (`public/`) et pipeline de rendu 
 À chaque push sur `main` et tous les jours : import de l'extrait Lorraine, rendu des
 tuiles de la gare de Nancy (zooms 15 à 21), archive `site` conservée 3 jours.
 
-La publication Cloudflare Pages s'active avec le projet `osm-simonpct-fr`, les secrets
-`CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`, et la variable `CLOUDFLARE_ENABLED=true`.
+La publication (Worker de fichiers statiques sur `osm.simonpct.fr`, voir `wrangler.jsonc`)
+s'active avec les secrets `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`
+et la variable `CLOUDFLARE_ENABLED=true`.
 
 Les tuiles ne sont pas versionnées. Données © les contributeurs OpenStreetMap (ODbL).

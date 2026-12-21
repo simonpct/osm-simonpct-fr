@@ -43,10 +43,10 @@ jobs:
           name: site
           path: public
           retention-days: 3
-      - name: Publier sur Cloudflare Pages
+      - name: Publier sur Cloudflare
         if: vars.CLOUDFLARE_ENABLED == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy public --project-name=osm-simonpct-fr --branch=main
+          command: deploy
