@@ -20,15 +20,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Construire l'image
         run: docker build -t osm-nancy proxmox
-      - name: Rendre Nancy
+      - name: Préparer le dossier de travail
+        run: mkdir -p "$RUNNER_TEMP/work" && docker volume create pgdata
+      - name: "1. Données : tuiles de la commune et extrait OSM du jour"
+        run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy donnees
+      - name: "2. SQL : import PostGIS et préparation"
+        run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy sql
+      - name: "3. Tuiles : rendu QGIS"
+        run: docker run --rm --shm-size=1g -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy tuiles
+      - name: "4. PMTiles : conversion"
+        run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy pmtiles
+      - name: "5. Envoi dans R2 (si demandé)"
+        if: inputs.publier
         env:
-          R2_ACCOUNT_ID: ${{ inputs.publier && secrets.R2_ACCOUNT_ID || '' }}
-          R2_ACCESS_KEY_ID: ${{ inputs.publier && secrets.R2_ACCESS_KEY_ID || '' }}
-          R2_SECRET_ACCESS_KEY: ${{ inputs.publier && secrets.R2_SECRET_ACCESS_KEY || '' }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/work"
-          docker run --rm --shm-size=1g -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY \
-            -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: docker run --rm -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy envoi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
