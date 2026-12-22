@@ -6,6 +6,9 @@
   tuiles_outils.py garder-changees DOSSIER_RENDU DOSSIER_REFERENCE
       supprime de DOSSIER_RENDU les tuiles identiques (pixel pour pixel) à celles de la référence
       (repris de update/update.py de la Straßenraumkarte, Apache-2.0)
+  tuiles_outils.py restreindre DOSSIER LISTE.txt
+      supprime de DOSSIER les tuiles qui ne sont pas dans LISTE.txt (z/x/y par ligne) : les métatuiles
+      débordent de la commune, on ne garde que les tuiles voulues
 """
 import sys
 from pathlib import Path
@@ -46,10 +49,22 @@ def garder_changees(rendu: str, reference: str) -> None:
     print(f"{len(tuiles)} tuiles rendues : {len(tuiles) - identiques} différentes de la référence, {identiques} identiques")
 
 
+def restreindre(dossier: str, liste: str) -> None:
+    voulues = {l.strip() for l in open(liste) if l.strip()}
+    base, supprimees = Path(dossier), 0
+    for p in list(base.rglob("*.webp")):
+        if p.relative_to(base).with_suffix("").as_posix() not in voulues:
+            p.unlink()
+            supprimees += 1
+    print(f"{supprimees} tuiles hors liste supprimées de {dossier}")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "vers-dossier":
         vers_dossier(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "garder-changees":
         garder_changees(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "restreindre":
+        restreindre(sys.argv[2], sys.argv[3])
     else:
         sys.exit(__doc__)

@@ -165,11 +165,13 @@ phase_tuiles() {
       bash "$ROOT/pipeline/render/render_tiles.sh" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
         --tile-list "$WORK/tuiles_changees.txt" --whole-metatiles --jobs "$JOBS" --out "$WORK/staging"
       python3 "$ROOT/scripts/tuiles_outils.py" garder-changees "$WORK/staging" "$WORK/base_tiles"
+      python3 "$ROOT/scripts/tuiles_outils.py" restreindre "$WORK/staging" "$WORK/tuiles.txt"   # les métatuiles débordent de la commune
       rsync -a "$WORK/staging/" "$WORK/tiles/"
       find "$WORK/staging" -name '*.webp' | wc -l > "$WORK/n_changees"
     else
       log "aucune tuile à refaire"
     fi
+    python3 "$ROOT/scripts/tuiles_outils.py" restreindre "$WORK/tiles" "$WORK/tuiles.txt"   # retire aussi d'éventuelles tuiles en trop héritées de l'état précédent
     log "$(cat "$WORK/n_changees") tuiles réellement différentes de l'état précédent"
   fi
   local ok; ok=$(find "$WORK/tiles" -name '*.webp' | wc -l)
