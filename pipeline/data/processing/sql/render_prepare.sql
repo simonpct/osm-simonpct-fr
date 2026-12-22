@@ -29,6 +29,8 @@ INSERT INTO render_prepare_tables (table_name) VALUES
     ('bus_stop_polygon'),
     ('bus_stop_way'),
     ('bus_stop_sign'),
+    ('bus_stop_label'),
+    ('bus_stop_line'),
     ('highway_steps'),
     ('highway_oneway'),
     ('street_parking'),

@@ -78,6 +78,63 @@ WHERE barrier_way.barrier = 'kerb' AND barrier_way.tactile_paving = 'yes'
 
 UNION
 
+-- kerb nodes with tactile paving but no kerb way (kerbs mapped as nodes only, common in France):
+-- draw the paving as a segment across the crossing, centred on the node, as wide as the crossing
+SELECT
+    'kerb' AS class,
+    COALESCE(c.layer, 0) AS layer,
+    ST_MakeLine(
+        ST_Translate(n.geom,  metres(c.width / 2) * cos(c.az), -metres(c.width / 2) * sin(c.az)),
+        ST_Translate(n.geom, -metres(c.width / 2) * cos(c.az),  metres(c.width / 2) * sin(c.az))
+    ) AS geom
+FROM barrier_node AS n
+CROSS JOIN LATERAL (
+    SELECT h.layer,
+           COALESCE(substring(h.width::text FROM '^[0-9.]+')::double precision, 3) AS width,
+           ST_Azimuth(
+               ST_LineInterpolatePoint(h.geom, GREATEST(ST_LineLocatePoint(h.geom, n.geom) - 0.02, 0)),
+               ST_LineInterpolatePoint(h.geom, LEAST(ST_LineLocatePoint(h.geom, n.geom) + 0.02, 1))
+           ) AS az
+    FROM highway AS h
+    WHERE h.class = 'crossing' AND GeometryType(h.geom) = 'LINESTRING'
+      AND ST_DWithin(h.geom, n.geom, metres(1.5))
+    ORDER BY ST_Distance(h.geom, n.geom)
+    LIMIT 1
+) AS c
+WHERE n.barrier = 'kerb' AND n.tactile_paving = 'yes'
+  AND NOT EXISTS (SELECT 1 FROM barrier_way AS w WHERE w.barrier = 'kerb' AND ST_Intersects(w.geom, n.geom))
+
+UNION
+
+-- crossing nodes (highway=crossing) with tactile_paving=yes: the paving is at both ends of the crossing way.
+-- Ends already covered by a tactile kerb node (above) are skipped.
+SELECT
+    'kerb' AS class,
+    COALESCE(e.layer, 0) AS layer,
+    ST_MakeLine(
+        ST_Translate(e.pt,  metres(e.width / 2) * cos(e.az), -metres(e.width / 2) * sin(e.az)),
+        ST_Translate(e.pt, -metres(e.width / 2) * cos(e.az),  metres(e.width / 2) * sin(e.az))
+    ) AS geom
+FROM (
+    SELECT DISTINCT ON (h.osm_id, ends.k)
+        h.layer,
+        COALESCE(substring(h.width::text FROM '^[0-9.]+')::double precision, 3) AS width,
+        ends.pt,
+        -- the strip runs across the crossing: perpendicular to the way's direction at this end
+        ST_Azimuth(ST_LineInterpolatePoint(h.geom, 0.5), ends.pt) AS az
+    FROM crossing AS c
+    JOIN highway AS h
+      ON h.class = 'crossing' AND GeometryType(h.geom) = 'LINESTRING' AND ST_DWithin(h.geom, c.geom, metres(1.5))
+    CROSS JOIN LATERAL (VALUES (1, ST_StartPoint(h.geom)), (2, ST_EndPoint(h.geom))) AS ends(k, pt)
+    WHERE c.tactile_paving = 'yes'
+) AS e
+WHERE NOT EXISTS (
+    SELECT 1 FROM barrier_node AS n
+    WHERE n.barrier = 'kerb' AND n.tactile_paving = 'yes' AND ST_DWithin(n.geom, e.pt, metres(3))
+)
+
+UNION
+
 SELECT
     'highway' AS class,
     highway.layer,

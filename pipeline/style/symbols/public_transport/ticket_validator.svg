@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Valideur / oblitérateur Stan (amenity=ticket_validator) : seulement la tête, rectangle inox, face turquoise, bouton jaune. Dessin d'après une photo (Nancy). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20" version="1.1">
+  <!-- boîtier inox -->
+  <rect x="3.5" y="2.5" width="13" height="15" rx="2" fill="#9ea4a6" stroke="#5c6163" stroke-width="0.9"/>
+  <!-- face turquoise -->
+  <rect x="5.4" y="4.4" width="9.2" height="6.8" rx="1" fill="#00afcb" stroke="#007f94" stroke-width="0.6"/>
+  <!-- bouton jaune -->
+  <ellipse cx="10" cy="14.3" rx="2.6" ry="1.5" fill="#ffd400" stroke="#9a7f00" stroke-width="0.5"/>
+</svg>

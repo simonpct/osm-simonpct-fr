@@ -93,6 +93,7 @@ local layers = {
             'markings',
             'position',
             'ref',
+            'network',
             'support',
             'temporary',
             'disused',
@@ -407,6 +408,7 @@ local layers = {
             'highway',
             'public_transport',
             'bus',
+            'trolleybus',
             'name',
             'shelter',
             'layer',
@@ -592,7 +594,7 @@ end
 
 -- Some tables used for classifying map objects/features
 local feature_advertising = { 'column' }
-local feature_amenity = { 'bench', 'bicycle_parking', 'bicycle_rental', 'charging_station', 'clock', 'drinking_water', 'fountain', 'grit_bin', 'loading_ramp', 'mobility_hub', 'parking_entrance', 'post_box', 'public_bookcase', 'recycling', 'shelter', 'small_electric_vehicle_parking', 'telephone', 'toilets', 'vending_machine', 'waste_basket', 'waste_disposal' }
+local feature_amenity = { 'bench', 'bicycle_parking', 'bicycle_rental', 'charging_station', 'clock', 'drinking_water', 'fountain', 'grit_bin', 'loading_ramp', 'mobility_hub', 'parking_entrance', 'post_box', 'public_bookcase', 'recycling', 'shelter', 'small_electric_vehicle_parking', 'telephone', 'ticket_validator', 'toilets', 'vending_machine', 'waste_basket', 'waste_disposal' }
 local feature_emergency = { 'fire_hydrant' }
 local feature_highway = { 'elevator', 'street_lamp', 'traffic_sign', 'traffic_calming' }
 local feature_historic = { 'memorial' }
@@ -731,6 +733,36 @@ tables.highway_path_tags = osm2pgsql.define_table({
     }
 })
 
+-- Bus/trolleybus stop positions (public_transport=stop_position on the carriageway):
+-- bus_stop.sql draws the stop (logo, name, lines) there. Kept apart from
+-- bus_stop_node, which holds the signs/platforms.
+tables.bus_stop_position = osm2pgsql.define_table({
+    name = 'bus_stop_position',
+    ids = { type = 'node', id_column = 'osm_id' },
+    columns = {
+        { column = 'name', type = 'text' },
+        { column = 'trolleybus', type = 'text' },
+        { column = 'layer', type = 'integer' },
+        geom_types['node'],
+    }
+})
+
+-- Bus/trolleybus route relations: one row per stop/platform node member.
+-- No geometry: bus_stop.sql joins node_id to the stop_position nodes to list
+-- the lines serving each stop (ref, colour).
+tables.pt_route_member = osm2pgsql.define_table({
+    name = 'pt_route_member',
+    ids = { type = 'relation', id_column = 'route_id' },
+    columns = {
+        { column = 'ref', type = 'text' },
+        { column = 'colour', type = 'text' },
+        { column = 'text_colour', type = 'text' },
+        { column = 'route', type = 'text' },
+        { column = 'node_id', type = 'bigint' },
+        { column = 'role', type = 'text' },
+    }
+})
+
 -- Raw step/handrail/ramp tags. No geometry: highway_steps.sql joins on
 -- osm_type/osm_id and resolves the side columns. Kept off highway, which
 -- drops extra columns when highway_transformed is built.
@@ -786,6 +818,17 @@ local function is_in(value, list)
         end
     end
     return false
+end
+
+-- waste=recycling;trash (any order, no other stream) → dual-stream bin
+local function is_dual_waste(waste)
+    if not waste then return false end
+    local seen, n = {}, 0
+    for part in waste:gmatch('[^;]+') do
+        local value = part:gsub('^%s+', ''):gsub('%s+$', '')
+        if not seen[value] then seen[value] = true; n = n + 1 end
+    end
+    return n == 2 and seen.recycling == true and seen.trash == true
 end
 
 -- lane_divider / edge_line / crossing_edge stay lines unless area=yes.
@@ -1151,7 +1194,7 @@ end
 -- moved onto its platform in processing/sql/bus_stop.sql.
 local function is_bus_stop_node(tags)
     return tags.highway == 'bus_stop'
-        or (tags.public_transport == 'platform' and tags.bus == 'yes' and is_bus_platform(tags))
+        or (tags.public_transport == 'platform' and (tags.bus == 'yes' or tags.trolleybus == 'yes') and is_bus_platform(tags))
 end
 
 -- Highest level from an OSM level value ("0;1", "-1;0", "0-4", "-2;-1", ...).
@@ -1565,8 +1608,9 @@ function process_feature(object, geom, table, keys)
                 elseif object.tags["memorial:type"] then
                     entry[key] = object.tags["memorial:type"]
                 end
-            elseif feature_class == 'mobility_hub' and is_in(object.tags.network, {'Jelbi'}) then
-                entry[key] = object.tags.network
+            elseif feature_class == 'waste_basket' and is_dual_waste(object.tags.waste) then
+                -- poubelle biflux : waste=recycling;trash (dans un sens ou dans l'autre)
+                entry[key] = 'dual'
             elseif feature_class == 'post_box' and object.tags.operator == 'PIN Mail' then
                 entry[key] = 'PIN Mail'
             -- elevator nodes leading to platforms keep their entrance markers (rendered on top in the entrance layer)
@@ -2582,6 +2626,26 @@ end
 -- relations/polygons
 function osm2pgsql.process_relation(object)
 
+    -- bus/trolleybus routes: remember their stop and platform nodes
+    if object.tags.type == 'route' and is_in(object.tags.route, {'bus', 'trolleybus'}) and object.tags.ref then
+        for _, member in ipairs(object.members) do
+            if member.type == 'n' then
+                local role = member.role or ''
+                if role:find('^stop') or role:find('^platform') then
+                    tables.pt_route_member:insert({
+                        ref = object.tags.ref,
+                        colour = object.tags.colour,
+                        text_colour = object.tags['text_colour'] or object.tags['text:colour'],
+                        route = object.tags.route,
+                        node_id = member.ref,
+                        role = role,
+                    })
+                end
+            end
+        end
+        return
+    end
+
     -- exclude underground and indoor features
     if is_in(object.tags.location, {'indoor', 'underground'}) or tag_present(object.tags.indoor) then
         return
@@ -2756,6 +2820,16 @@ function osm2pgsql.process_node(object)
         if point_barrier then
             process_barrier_node(object, object:as_point(), tables.barrier_node, layers.barrier.attributes, point_barrier)
         end
+    end
+
+    -- bus stop positions
+    if object.tags.public_transport == 'stop_position' and (object.tags.bus == 'yes' or object.tags.trolleybus == 'yes') then
+        tables.bus_stop_position:insert({
+            name = object.tags.name,
+            trolleybus = object.tags.trolleybus,
+            layer = tonumber(object.tags.layer),
+            geom = object:as_point(),
+        })
     end
 
     -- bus stop sign

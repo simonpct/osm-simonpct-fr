@@ -496,6 +496,14 @@
 \set tree_forest_area_medium_m2 15000
 \set tree_forest_area_large_m2 100000
 
+-- tree_row.sql — trees along natural=tree_row lines
+-- Spacing between generated trees along a tree row (m)
+\set tree_row_spacing_m 7
+-- Crown diameter of generated tree-row trees (m); ±15 % position-stable variation
+\set tree_row_crown_m 6.0
+-- A generated tree is skipped if an OSM tree already stands within this distance (m)
+\set tree_row_osm_tree_dist_m 3
+
 -- Hexagon grid base edge length (m) for medium forests
 \set tree_forest_grid_m 6
 -- Dampens size_factor deviation for grid: grid = grid_m * (1 + (size_factor - 1) * this).
@@ -677,3 +685,13 @@
 -- is measured (must exceed sign size * wide_factor so that wide areas are
 -- recognised as wide)
 \set bus_stop_sign_local_radius_m 8
+
+-- The stop is drawn at its public_transport=stop_position (logo, name, line badges).
+-- A platform sign within this distance of a stop_position is dropped (one logo per stop).
+\set bus_stop_label_replace_dist_m 60
+-- Width of one line badge in metres: base + per_char * characters (bus_stop_line.dx is the badge centre)
+\set bus_stop_badge_base_m 0.5
+\set bus_stop_badge_per_char_m 0.45
+\set bus_stop_badge_gap_m 0.2
+-- Lines not listed at the stops (case-insensitive regular expression on the route ref), e.g. night services
+\set bus_stop_line_hidden_refs '^pleine lune$'

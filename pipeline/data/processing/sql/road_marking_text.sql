@@ -1,6 +1,6 @@
 -- road_marking_text.sql — inscriptions peintes (BUS…)
 --
--- 1) les nœuds OSM road_marking=text + inscription=*, à leur position exacte ;
+-- 1) les nœuds OSM road_marking=text + inscription=*, à leur position exacte (et 1b : les chemins, au milieu) ;
 -- 2) sur les voies de bus sans nœud « BUS » ni marquage cartographié (ligne,
 --    symbole, flèche), un texte tous les 30 m environ,
 --    uniquement là où il ne touche ni ligne, ni flèche, ni passage piéton.
@@ -40,6 +40,21 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) AS lane ON true
 WHERE n.road_marking = 'text' AND n.inscription IS NOT NULL;
+
+-- 1b) chemins OSM road_marking=text + inscription=* : le chemin suit la ligne de base du mot,
+--     du début à la fin du texte ; le mot est centré au milieu du chemin.
+--     angle = sens du chemin - 90° (le haut des lettres pointe à gauche du sens de lecture).
+INSERT INTO road_marking_text (inscription, angle, layer, source, geom)
+SELECT w.inscription,
+       (mod((degrees(ST_Azimuth(ST_StartPoint(w.geom), ST_EndPoint(w.geom)))::numeric - 90 + 360), 360))::real,
+       COALESCE(w.layer, 0),
+       'osm',
+       ST_LineInterpolatePoint(w.geom, 0.5)
+FROM road_marking_way AS w
+WHERE w.road_marking = 'text'
+  AND w.inscription IS NOT NULL
+  AND GeometryType(w.geom) = 'LINESTRING'
+  AND ST_Length(w.geom) > 0;
 
 -- 2) placement automatique sur les voies de bus restantes
 WITH bus AS (
@@ -115,3 +130,7 @@ SELECT 'BUS', degrees(az)::real, layer, 'auto', geom FROM picked;
 
 CREATE INDEX road_marking_text_geom_idx ON road_marking_text USING GIST (geom);
 ANALYZE road_marking_text;
+
+-- The inscription ways (road_marking=text) only give the position and direction of the word:
+-- drop them so that the word is drawn without its baseline.
+DELETE FROM road_marking_way WHERE road_marking = 'text';
