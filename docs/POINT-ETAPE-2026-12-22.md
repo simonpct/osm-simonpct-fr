@@ -1,6 +1,6 @@
 # Point d'étape — 22 décembre 2026
 
-> **Mis à jour le 22 décembre, plus tard :** la gare et la métropole ont été supprimées (tuiles, scripts, bases, PMTiles dans R2). Il ne reste que Nancy, zooms 15 à 20, rendue chaque nuit sur le Proxmox (conteneur 110) : voir le README. Les sections 1 à 7 ci-dessous décrivent l'état d'avant.
+> **Mis à jour le 22 décembre, plus tard :** la gare et la métropole ont été supprimées (tuiles, scripts, bases, PMTiles dans R2). Il ne reste que Nancy, zooms 15 à 20, rendue deux fois par jour sur GitHub Actions (un essai sur le Proxmox a été abandonné et supprimé) : voir le README. Les sections 1 à 7 ci-dessous décrivent l'état d'avant.
 
 Ce document résume ce qui a été fait, où tout est stocké sur le Mac, comment les choses ont été faites et ce qui reste.
 Il ne contient aucun secret : les clés R2 sont dans `.env` (ignoré par Git).
@@ -91,5 +91,5 @@ Bases et services (conteneurs OrbStack) :
 
 1. Valider les vélos et les « BUS » dans QGIS (gare), puis `python scripts/appliquer_angle_symboles.py` sur le projet principal.
 2. Rafraîchir les données depuis Overpass sur l'emprise de la métropole, refaire la préparation complète (environ 35 min) et le rendu (environ 1 h 40), reconvertir et renvoyer le PMTiles.
-3. Mises à jour quotidiennes incrémentales sur le Proxmox (conteneur dédié avec agent Beszel, service systemd), en lisant le sommaire d'exécution dans Beszel.
+3. ~~Mises à jour sur le Proxmox~~ : abandonné, remplacé par le workflow GitHub `render-nancy.yml`.
 4. Secrets GitHub pour la publication automatique ; supprimer `test/gare-test.pmtiles` du bucket ; relire les descriptions de projets dans `index.html`.

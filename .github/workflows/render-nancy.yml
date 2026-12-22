@@ -1,7 +1,11 @@
 name: rendu de Nancy
-# Même pipeline que sur le Proxmox (scripts/nancy.sh dans l'image proxmox/Dockerfile).
-# Manuel : sert à comparer les durées et de secours. Sans clés R2, le PMTiles reste en artefact.
+# Rendu des tuiles de Nancy (commune 54395, zooms 15 à 20) avec les données OSM du jour,
+# une étape par phase de scripts/nancy.sh dans l'image docker/Dockerfile. Deux fois par jour
+# et à la demande. L'envoi dans R2 se fait si la variable R2_ENABLED vaut « true » (ou si
+# « publier » est coché au lancement manuel) ; sinon nancy.pmtiles reste en artefact 3 jours.
 on:
+  schedule:
+    - cron: "17 3,15 * * *"   # 03:17 et 15:17 UTC
   workflow_dispatch:
     inputs:
       publier:
@@ -12,6 +16,8 @@ permissions:
   contents: read
 concurrency:
   group: render-nancy
+env:
+  PUBLIER: ${{ inputs.publier || vars.R2_ENABLED == 'true' }}
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -19,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Construire l'image
-        run: docker build -t osm-nancy proxmox
+        run: docker build -t osm-nancy docker
       - name: Préparer le dossier de travail
         run: mkdir -p "$RUNNER_TEMP/work" && docker volume create pgdata
       - name: "1. Données : tuiles de la commune et extrait OSM du jour"
@@ -30,8 +36,8 @@ jobs:
         run: docker run --rm --shm-size=1g -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy tuiles
       - name: "4. PMTiles : conversion"
         run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy pmtiles
-      - name: "5. Envoi dans R2 (si demandé)"
-        if: inputs.publier
+      - name: "5. Envoi dans R2"
+        if: env.PUBLIER == 'true'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

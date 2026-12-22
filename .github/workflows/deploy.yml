@@ -1,6 +1,6 @@
 name: mise en ligne du site
-# Le rendu des tuiles ne se fait plus ici : il tourne chaque nuit sur le Proxmox (voir proxmox/)
-# ou à la demande dans le workflow « rendu de Nancy ».
+# Le rendu des tuiles ne se fait plus ici : il tourne chaque nuit sur GitHub (voir .github/workflows/render-nancy.yml)
+# par le workflow « rendu de Nancy ».
 on:
   push:
     branches: [main]

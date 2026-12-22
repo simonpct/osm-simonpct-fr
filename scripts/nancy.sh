@@ -1,6 +1,6 @@
 #!/bin/bash
 # Rendu complet de Nancy (commune 54395), zooms 15 à 20, à partir de données OSM du jour.
-# Tourne dans l'image proxmox/Dockerfile (PostGIS, QGIS, osm2pgsql, pmtiles, rclone) avec :
+# Tourne dans l'image docker/Dockerfile (PostGIS, QGIS, osm2pgsql, pmtiles, rclone) avec :
 #   /repo = ce dépôt, /work = dossier de travail persistant (extrait Geofabrik, tuiles, PMTiles).
 #
 # Usage : nancy.sh [phase...]      sans argument : toutes les phases, dans l'ordre

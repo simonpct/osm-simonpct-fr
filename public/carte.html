@@ -6,7 +6,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"></script>
 <script>
-// Nancy : une archive PMTiles unique (zooms 15 à 20), régénérée chaque nuit sur le Proxmox
+// Nancy : une archive PMTiles unique (zooms 15 à 20), régénérée deux fois par jour par GitHub Actions
 // et lue par requêtes partielles. Le zoom 21 agrandit les tuiles du zoom 20.
 const NANCY_PMTILES = 'https://tuiles.osm.simonpct.fr/nancy.pmtiles';
 
