@@ -89,7 +89,8 @@ WITH bus AS (
     SELECT s.* FROM shaped AS s
     WHERE NOT EXISTS (
         SELECT 1 FROM road_marking_way AS w
-        WHERE ST_DWithin(w.geom, s.footprint,
+        WHERE w.geom && ST_Expand(s.footprint, metres(8))  -- préfiltre par l'index ; le test exact suit
+          AND ST_DWithin(w.geom, s.footprint,
                          metres(CASE WHEN w.road_marking IN ('crossing', 'crossing_edge', 'stop_line')
                                      THEN 2.0 ELSE 0 END)
                          + metres(COALESCE(substring(w.width::text FROM '^[0-9.]+')::double precision, 0.15) / 2))
