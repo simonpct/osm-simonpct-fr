@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Liste z/x/y des tuiles qui touchent les communes de la métropole du Grand Nancy."""
+"""Liste z/x/y des tuiles qui touchent une commune (contour officiel, geo.api.gouv.fr).
+
+Usage : tuiles_commune.py CODE_INSEE ZMIN ZMAX SORTIE.txt
+Affiche aussi l'emprise « ouest,sud,est,nord » (ligne BBOX=...) pour run.sh et le fichier PMTiles.
+"""
 import json, math, sys, urllib.request
 
-URL = "https://geo.api.gouv.fr/epcis/245400676/communes?format=geojson&geometry=contour"
-zmin, zmax, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+code, zmin, zmax, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+URL = f"https://geo.api.gouv.fr/communes/{code}?format=geojson&geometry=contour"
 polys = []
-for f in json.load(urllib.request.urlopen(URL))["features"]:
+data = json.load(urllib.request.urlopen(URL, timeout=60))
+for f in data.get("features", [data]):
     g = f["geometry"]
     polys += [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
 
@@ -29,4 +34,7 @@ for z in range(zmin, zmax + 1):
                 tiles.update((z, x, y) for x in range(math.ceil(x0 - 0.5), math.floor(x1 - 0.5) + 1))
 with open(out, "w") as fh:
     fh.writelines(f"{z}/{x}/{y}\n" for z, x, y in sorted(tiles))
+pts = [p for poly in polys for ring in poly for p in ring]
 print(len(tiles), "tuiles")
+print("BBOX={:.6f},{:.6f},{:.6f},{:.6f}".format(min(p[0] for p in pts), min(p[1] for p in pts),
+                                                max(p[0] for p in pts), max(p[1] for p in pts)))
