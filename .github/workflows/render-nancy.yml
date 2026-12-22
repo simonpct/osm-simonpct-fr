@@ -1,0 +1,38 @@
+name: rendu de Nancy
+# Même pipeline que sur le Proxmox (scripts/nancy.sh dans l'image proxmox/Dockerfile).
+# Manuel : sert à comparer les durées et de secours. Sans clés R2, le PMTiles reste en artefact.
+on:
+  workflow_dispatch:
+    inputs:
+      publier:
+        description: "Envoyer nancy.pmtiles dans R2 (secrets R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: render-nancy
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image
+        run: docker build -t osm-nancy proxmox
+      - name: Rendre Nancy
+        env:
+          R2_ACCOUNT_ID: ${{ inputs.publier && secrets.R2_ACCOUNT_ID || '' }}
+          R2_ACCESS_KEY_ID: ${{ inputs.publier && secrets.R2_ACCESS_KEY_ID || '' }}
+          R2_SECRET_ACCESS_KEY: ${{ inputs.publier && secrets.R2_SECRET_ACCESS_KEY || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/work"
+          docker run --rm --shm-size=1g -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY \
+            -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nancy-pmtiles
+          path: ${{ runner.temp }}/work/nancy.pmtiles
+          retention-days: 3
+          if-no-files-found: ignore
