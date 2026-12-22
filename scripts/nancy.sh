@@ -44,7 +44,7 @@ demarrer_postgres() {   # PostgreSQL local au conteneur, port 5433 (run.sh et le
 }
 emprise() { BBOX=$(sed -n 's/^BBOX=//p' "$WORK/commune.txt"); NB=$(wc -l < "$WORK/tuiles.txt"); }
 
-telecharger_overpass() {   # $1 = instance ; nœuds, chemins et multipolygones de la commune (+ marge), triés pour osm2pgsql
+telecharger_overpass() {   # $1 = instance ; nœuds, chemins, multipolygones et lignes de bus de la commune (+ marge), triés pour osm2pgsql
   local url=$1 w s e n m=0.004
   IFS=, read -r w s e n < <(sed -n 's/^BBOX=//p' "$WORK/commune.txt")
   local box; box=$(python3 -c "print(','.join('%.6f' % v for v in ($s-$m, $w-$m, $n+$m, $e+$m)))")
@@ -58,7 +58,7 @@ telecharger_overpass() {   # $1 = instance ; nœuds, chemins et multipolygones d
   local essai ok=0
   for essai in 1 2 3 4 5 6; do
     # texte différent à chaque essai (sinon « duplicate_query » tant que l'essai précédent tourne) et délai court (120 s)
-    q="[out:xml][timeout:120];/* essai $essai, $(date +%s) */(node($box);way($box);)->.a;rel(bw.a)[type=multipolygon]->.r;(.a;.r;>>;);out meta;"
+    q="[out:xml][timeout:120];/* essai $essai, $(date +%s) */(node($box);way($box);)->.a;rel(bw.a)[type=multipolygon]->.r;(.a;.r;>>;)->.full;rel(bn.a)[type=route][route~'^(bus|trolleybus)\$']->.t1;rel(bw.a)[type=route][route~'^(bus|trolleybus)\$']->.t2;(.full;.t1;.t2;);out meta;"
     if curl -fS --max-time 300 -A "osm-simonpct-fr-render (+https://github.com/simonpct/osm-simonpct-fr)" \
          "$url" --data-urlencode "data=$q" -o "$WORK/source.osm" && grep -q '<node ' "$WORK/source.osm"; then ok=1; break; fi
     log "essai $essai/6 sans données sur $url : $(grep -o 'Error</strong>[^<]*' "$WORK/source.osm" 2>/dev/null | head -1 | cut -c1-150)"
