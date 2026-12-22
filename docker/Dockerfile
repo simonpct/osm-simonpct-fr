@@ -5,9 +5,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       curl ca-certificates jq fonts-open-sans rsync qt6-image-formats-plugins rclone git python3-pip \
  && rm -rf /var/lib/apt/lists/* \
  && pip install --no-cache-dir --break-system-packages pmtiles
-# pmtiles : dernière version publiée de go-pmtiles
-RUN v=$(curl -fsSL https://api.github.com/repos/protomaps/go-pmtiles/releases/latest | jq -r .tag_name | tr -d v) \
- && curl -fsSL "https://github.com/protomaps/go-pmtiles/releases/download/v${v}/go-pmtiles_${v}_Linux_x86_64.tar.gz" | tar -xz -C /usr/local/bin pmtiles \
+# pmtiles (go-pmtiles) : version fixée, sans passer par l'API GitHub (limite de débit des runners)
+ARG PMTILES_VERSION=1.31.2
+RUN curl -fsSL --retry 3 "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz" | tar -xz -C /usr/local/bin pmtiles \
  && pmtiles version
 WORKDIR /repo
 ENTRYPOINT ["bash", "/repo/scripts/nancy.sh"]
