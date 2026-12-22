@@ -12,13 +12,14 @@
 # Pour enchaîner les phases dans des appels séparés (étapes d'un workflow), la base PostgreSQL
 # doit survivre entre les appels : monter /var/lib/postgresql sur un volume.
 # Variables : COMMUNE ZMIN ZMAX JOBS R2_BUCKET R2_OBJECT, et pour les données :
-#   SOURCE=overpass (défaut) | geofabrik ; OVERPASS_URL ; DATA (URL de l'extrait Geofabrik, repli).
+#   SOURCE=overpass (défaut) | geofabrik ; OVERPASS_URLS (instances essayées dans l'ordre, séparées par des espaces) ;
+#   DATA (extrait Geofabrik, dernier recours). Ordre par défaut : overpass.osm.simonpct.fr, overpass-api.de, Geofabrik.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/work}
 COMMUNE=${COMMUNE:-54395} ZMIN=${ZMIN:-15} ZMAX=${ZMAX:-20} JOBS=${JOBS:-1}
 SOURCE=${SOURCE:-overpass}
-OVERPASS_URL=${OVERPASS_URL:-https://overpass.osm.simonpct.fr/api/interpreter}
+OVERPASS_URLS=${OVERPASS_URLS:-https://overpass.osm.simonpct.fr/api/interpreter https://overpass-api.de/api/interpreter}
 DATA=${DATA:-https://download.geofabrik.de/europe/france/lorraine-latest.osm.pbf}
 R2_BUCKET=${R2_BUCKET:-osm-simonpct-fr-tuiles} R2_OBJECT=${R2_OBJECT:-nancy.pmtiles}
 PHASES=("$@"); [ ${#PHASES[@]} -gt 0 ] || PHASES=(donnees sql tuiles pmtiles envoi)
@@ -37,14 +38,17 @@ demarrer_postgres() {   # PostgreSQL local au conteneur, port 5433 (run.sh et le
 }
 emprise() { BBOX=$(sed -n 's/^BBOX=//p' "$WORK/commune.txt"); NB=$(wc -l < "$WORK/tuiles.txt"); }
 
-telecharger_overpass() {   # nœuds, chemins et multipolygones de la commune (+ marge), triés pour osm2pgsql
-  local w s e n m=0.004
+telecharger_overpass() {   # $1 = instance ; nœuds, chemins et multipolygones de la commune (+ marge), triés pour osm2pgsql
+  local url=$1 w s e n m=0.004
   IFS=, read -r w s e n < <(sed -n 's/^BBOX=//p' "$WORK/commune.txt")
   local box; box=$(python3 -c "print(','.join('%.6f' % v for v in ($s-$m, $w-$m, $n+$m, $e+$m)))")
   # seules les relations multipolygon sont lues par osm_import.lua : pas de frontières ni d'itinéraires
   local q="[out:xml][timeout:900];(node($box);way($box);)->.a;rel(bw.a)[type=multipolygon]->.r;(.a;.r;>>;);out meta;"
-  log "requête Overpass sur $OVERPASS_URL ($box)"
-  curl -fS --retry 2 --max-time 1200 -A "osm-simonpct-fr-render (+https://github.com/simonpct/osm-simonpct-fr)" "$OVERPASS_URL" --data-urlencode "data=$q" -o "$WORK/source.osm" || return 1
+  log "requête Overpass sur $url ($box)"
+  rm -f "$WORK/source.osm"
+  curl -fS --retry 2 --retry-delay 5 --max-time 1200 -A "osm-simonpct-fr-render (+https://github.com/simonpct/osm-simonpct-fr)" \
+    "$url" --data-urlencode "data=$q" -o "$WORK/source.osm" || return 1
+  grep -q '<node ' "$WORK/source.osm" || { log "réponse Overpass sans données ($(head -c 120 "$WORK/source.osm" | tr '\n' ' '))"; return 1; }
   [ "$(stat -c %s "$WORK/source.osm")" -gt 100000 ] || { log "réponse Overpass trop petite"; return 1; }
   osmium sort "$WORK/source.osm" -o "$WORK/source.osm.pbf" --overwrite || return 1
   log "données Overpass du $(grep -m1 -oE 'timestamp_osm_base="[^"]+"' "$WORK/source.osm" || echo '?')"
@@ -59,10 +63,14 @@ phase_donnees() {
   python3 "$ROOT/scripts/tuiles_commune.py" "$COMMUNE" "$ZMIN" "$ZMAX" "$WORK/tuiles.txt" | tee "$WORK/commune.txt"
   rm -f "$WORK/source.osm.pbf" "$WORK/source.osm"
   if [ "$SOURCE" = overpass ]; then
-    telecharger_overpass || { log "AVERTISSEMENT : Overpass indisponible, repli sur Geofabrik (données moins fraîches)"; telecharger_geofabrik; }
-  else
-    telecharger_geofabrik
+    local u
+    for u in $OVERPASS_URLS; do
+      if telecharger_overpass "$u"; then return 0; fi
+      log "AVERTISSEMENT : $u n'a pas fourni les données, instance suivante"
+    done
+    log "AVERTISSEMENT : aucune instance Overpass disponible, repli sur l'extrait Geofabrik (données du jour précédent)"
   fi
+  telecharger_geofabrik
 }
 phase_sql() {
   demarrer_postgres; emprise
