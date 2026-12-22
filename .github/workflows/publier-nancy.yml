@@ -1,8 +1,13 @@
 name: publier Nancy dans R2
 # Prend nancy.pmtiles (artefact d'un rendu réussi, conservé 3 jours), l'envoie dans R2,
 # vérifie la taille, puis supprime les anciens fichiers (metropole.pmtiles, test/gare-test.pmtiles).
+# Se lance tout seul à la fin d'un rendu réussi : envoi seulement (sans supprimer les anciens fichiers,
+# tant que le site lit encore l'ancien PMTiles). Le nettoyage se lance à la main, après le déploiement.
 # Ne déploie pas le site : `npx wrangler deploy` reste à lancer depuis le Mac.
 on:
+  workflow_run:
+    workflows: ["rendu de Nancy"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       run_id:
@@ -27,6 +32,7 @@ env:
   RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
 jobs:
   publier:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -36,7 +42,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id="${{ inputs.run_id }}"
+          id="${{ inputs.run_id || github.event.workflow_run.id }}"
           if [ -z "$id" ]; then
             id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow render-nancy.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           fi
@@ -48,8 +54,10 @@ jobs:
         run: |
           local=$(stat -c %s artefact/nancy.pmtiles)
           [ "$local" -gt 1000000 ] || { echo "fichier trop petit ($local octets)"; exit 1; }
+          remote=$(rclone lsjson "r2:$BUCKET/nancy.pmtiles" --s3-no-check-bucket 2>/dev/null | jq '.[0].Size // 0')
+          if [ "$remote" = "$local" ]; then echo "déjà en ligne (même taille), rien à envoyer"; exit 0; fi  # envoyé par le rendu lui-même
           rclone copyto artefact/nancy.pmtiles "r2:$BUCKET/nancy.pmtiles" --s3-no-check-bucket --s3-upload-concurrency 4
-          remote=$(rclone lsjson "r2:$BUCKET/nancy.pmtiles" | jq '.[0].Size')
+          remote=$(rclone lsjson "r2:$BUCKET/nancy.pmtiles" --s3-no-check-bucket | jq '.[0].Size')
           echo "local $local, R2 $remote"
           [ "$local" = "$remote" ]
       - name: Supprimer les anciens fichiers
