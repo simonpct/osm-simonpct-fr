@@ -3,6 +3,9 @@ name: rendu de Nancy
 # overpass.osm.simonpct.fr (repli sur Geofabrik s'il ne répond pas), une étape par phase de
 # scripts/nancy.sh dans l'image docker/Dockerfile.
 # Chaque lundi, et à la demande : Actions > « rendu de Nancy » > Run workflow.
+# Rendu INCRÉMENTAL : l'état du rendu précédent (copie des tables préparées + nancy.pmtiles) est lu dans R2 ;
+# seules les tuiles touchées par des changements sont rendues, puis fusionnées avec les anciennes.
+# Rendu complet automatique sans état, ou si pipeline/ a changé ; ou à la demande (« complet »).
 # L'envoi dans R2 se fait si la variable R2_ENABLED vaut « true » ou si « publier » est coché ;
 # sinon nancy.pmtiles reste en artefact 3 jours (le workflow « publier Nancy dans R2 » peut le reprendre).
 on:
@@ -19,6 +22,10 @@ on:
         type: choice
         options: [overpass, perso, geofabrik]
         default: overpass
+      complet:
+        description: "Rendu complet (sinon : seulement ce qui a changé depuis le dernier rendu, si un état existe)"
+        type: boolean
+        default: false
       jobs:
         description: "Processus de rendu en parallèle (4 vCPU et 16 Go sur un dépôt public)"
         type: string
@@ -31,6 +38,7 @@ env:
   PUBLIER: ${{ inputs.publier || vars.R2_ENABLED == 'true' }}
   SOURCE: ${{ inputs.source || 'overpass' }}
   JOBS: ${{ inputs.jobs || '3' }}
+  COMPLET: ${{ inputs.complet && '1' || '' }}
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -43,19 +51,27 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/work" && docker volume create pgdata
       - name: "1. Données : tuiles de la commune et données OSM du jour"
         run: docker run --rm -e SOURCE -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy donnees
-      - name: "2. SQL : import PostGIS et préparation"
+      - name: "2. État : rendu précédent (PMTiles et tables de rendu)"
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: docker run --rm -e COMPLET -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy etat
+      - name: "3. SQL : import PostGIS et préparation"
         run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy sql
-      - name: "3. Tuiles : rendu QGIS"
+      - name: "4. Changements : comparaison avec le rendu précédent"
+        run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy diff
+      - name: "5. Tuiles : rendu QGIS (complet ou seulement ce qui a changé)"
         run: docker run --rm --shm-size=1g -e JOBS -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy tuiles
-      - name: "4. PMTiles : conversion"
+      - name: "6. PMTiles : conversion"
         run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy pmtiles
-      - name: "5. Envoi dans R2"
+      - name: "7. Envoi dans R2 (PMTiles puis nouvel état)"
         if: env.PUBLIER == 'true'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: docker run --rm -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy envoi
+        run: docker run --rm -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy envoi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

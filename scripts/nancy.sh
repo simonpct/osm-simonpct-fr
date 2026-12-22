@@ -4,16 +4,19 @@
 #   /repo = ce dépôt, /work = dossier de travail persistant (extrait Geofabrik, tuiles, PMTiles).
 #
 # Usage : nancy.sh [phase...]      sans argument : toutes les phases, dans l'ordre
-#   donnees   liste des tuiles de la commune + extrait Geofabrik du jour
-#   sql       import dans PostGIS et préparation SQL (base recréée)
-#   tuiles    rendu QGIS des tuiles + contrôle du nombre de tuiles
+#   donnees   liste des tuiles de la commune + données OSM du jour (Overpass, repli Geofabrik)
+#   etat      récupère dans R2 l'état du rendu précédent (PMTiles + copie des tables de rendu) :
+#             rendu INCRÉMENTAL ; sans état, ou si le style/le code a changé, ou si COMPLET=1 : rendu complet
+#   sql       import dans PostGIS et préparation SQL (base recréée ; l'état est dans un schéma à part)
+#   diff      copie des tables préparées, comparaison avec l'état précédent, liste des tuiles touchées
+#   tuiles    rendu QGIS (tout, ou seulement les tuiles touchées) + contrôle du nombre de tuiles
 #   pmtiles   conversion en nancy.pmtiles
-#   envoi     envoi dans R2 (si R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY sont définies)
+#   envoi     envoi dans R2 (PMTiles puis nouvel état) si R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY sont définies
 # Pour enchaîner les phases dans des appels séparés (étapes d'un workflow), la base PostgreSQL
 # doit survivre entre les appels : monter /var/lib/postgresql sur un volume.
-# Variables : COMMUNE ZMIN ZMAX JOBS R2_BUCKET R2_OBJECT, et pour les données :
-#   SOURCE=overpass (défaut, avec replis) | perso (seulement overpass.osm.simonpct.fr, échec sinon) | geofabrik ; OVERPASS_URLS (instances essayées dans l'ordre, séparées par des espaces) ;
-#   DATA (extrait Geofabrik, dernier recours). Ordre par défaut : overpass.osm.simonpct.fr, overpass-api.de, Geofabrik.
+# Variables : COMMUNE ZMIN ZMAX JOBS COMPLET R2_BUCKET R2_OBJECT, et pour les données :
+#   SOURCE=overpass (défaut, avec replis) | perso (seulement overpass.osm.simonpct.fr, échec sinon) | geofabrik ;
+#   OVERPASS_URLS (instances essayées dans l'ordre, séparées par des espaces) ; DATA (extrait Geofabrik, dernier recours).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/work}
@@ -22,7 +25,10 @@ SOURCE=${SOURCE:-overpass}
 OVERPASS_URLS=${OVERPASS_URLS:-https://overpass.osm.simonpct.fr/api/interpreter https://overpass-api.de/api/interpreter}
 DATA=${DATA:-https://download.geofabrik.de/europe/france/lorraine-latest.osm.pbf}
 R2_BUCKET=${R2_BUCKET:-osm-simonpct-fr-tuiles} R2_OBJECT=${R2_OBJECT:-nancy.pmtiles}
-PHASES=("$@"); [ ${#PHASES[@]} -gt 0 ] || PHASES=(donnees sql tuiles pmtiles envoi)
+COMPLET=${COMPLET:-}
+ETAT_SQL=etat/nancy-etat.sql.gz ETAT_META=etat/nancy-etat.json   # dans le bucket R2
+AREA=nancy
+PHASES=("$@"); [ ${#PHASES[@]} -gt 0 ] || PHASES=(donnees etat sql diff tuiles pmtiles envoi)
 log() { echo "$(date +'%F %T')  [nancy] $*"; }
 mkdir -p "$WORK"
 
@@ -46,26 +52,28 @@ telecharger_overpass() {   # $1 = instance ; nœuds, chemins et multipolygones d
   local q="[out:xml][timeout:900];(node($box);way($box);)->.a;rel(bw.a)[type=multipolygon]->.r;(.a;.r;>>;);out meta;"
   log "requête Overpass sur $url ($box)"
   rm -f "$WORK/source.osm"
-  # Un Overpass « froid » peut dépasser le délai de son proxy (504 après 15 s) alors qu'il continue
-  # de travailler : on réessaie plusieurs fois, en laissant le temps au serveur de chauffer.
+  # Un proxy peut couper la réponse (504) alors que l'Overpass continue la requête ; il refuse alors la même
+  # requête (« duplicate_query ») tant que la première n'est pas finie. On réessaie donc plusieurs fois,
+  # en attendant, et une réponse sans données (page d'erreur en 200) compte comme un échec.
   local essai ok=0
-  for essai in 1 2 3 4 5; do
+  for essai in 1 2 3 4 5 6; do
     if curl -fS --max-time 1200 -A "osm-simonpct-fr-render (+https://github.com/simonpct/osm-simonpct-fr)" \
-         "$url" --data-urlencode "data=$q" -o "$WORK/source.osm"; then ok=1; break; fi
-    log "essai $essai/5 échoué sur $url"
-    [ "$essai" -lt 5 ] && sleep 45
+         "$url" --data-urlencode "data=$q" -o "$WORK/source.osm" && grep -q '<node ' "$WORK/source.osm"; then ok=1; break; fi
+    log "essai $essai/6 sans données sur $url : $(grep -o 'Error</strong>[^<]*' "$WORK/source.osm" 2>/dev/null | head -1 | cut -c1-150)"
+    [ "$essai" -lt 6 ] && sleep 40
   done
   [ "$ok" = 1 ] || return 1
-  grep -q '<node ' "$WORK/source.osm" || { log "réponse Overpass sans données ($(head -c 120 "$WORK/source.osm" | tr '\n' ' '))"; return 1; }
   [ "$(stat -c %s "$WORK/source.osm")" -gt 100000 ] || { log "réponse Overpass trop petite"; return 1; }
   osmium sort "$WORK/source.osm" -o "$WORK/source.osm.pbf" --overwrite || return 1
-  log "données Overpass du $(grep -m1 -oE 'timestamp_osm_base="[^"]+"' "$WORK/source.osm" || echo '?')"
+  grep -m1 -oE 'timestamp_osm_base="[^"]+"' "$WORK/source.osm" | cut -d'"' -f2 > "$WORK/osm_timestamp" || true
+  log "données Overpass du $(cat "$WORK/osm_timestamp" 2>/dev/null)"
 }
 telecharger_geofabrik() {
   log "téléchargement de $DATA"   # Geofabrik régénère l'extrait chaque nuit
   curl -fSL --retry 3 -o "$WORK/source.osm.pbf.part" "$DATA"
   mv "$WORK/source.osm.pbf.part" "$WORK/source.osm.pbf"
-  log "données Geofabrik du $(osmium fileinfo -g header.option.timestamp "$WORK/source.osm.pbf" 2>/dev/null || echo '?')"
+  osmium fileinfo -g header.option.timestamp "$WORK/source.osm.pbf" > "$WORK/osm_timestamp" 2>/dev/null || true
+  log "données Geofabrik du $(cat "$WORK/osm_timestamp" 2>/dev/null)"
 }
 phase_donnees() {
   python3 "$ROOT/scripts/tuiles_commune.py" "$COMMUNE" "$ZMIN" "$ZMAX" "$WORK/tuiles.txt" | tee "$WORK/commune.txt"
@@ -84,37 +92,116 @@ phase_donnees() {
   fi
   telecharger_geofabrik
 }
+r2_pret() {   # configure rclone pour R2 ; échoue sans clés
+  [ -n "${R2_ACCESS_KEY_ID:-}" ] || return 1
+  export RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+         RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+         RCLONE_CONFIG_R2_ENDPOINT="https://${R2_ACCOUNT_ID:?R2_ACCOUNT_ID manquant}.r2.cloudflarestorage.com"
+}
+empreinte_pipeline() {   # empreinte de pipeline/ (SQL, Lua, style, rendu) : si elle change, tout est rendu à nouveau
+  git config --global --add safe.directory "$ROOT" 2>/dev/null || true
+  git -C "$ROOT" rev-parse HEAD:pipeline 2>/dev/null || echo inconnue
+}
+reglages() { echo "$COMMUNE/$ZMIN-$ZMAX"; }
+render_diff() { python3 "$ROOT/pipeline/update/render_diff.py" "$@"; }
+
+phase_etat() {
+  demarrer_postgres
+  bash "$ROOT/pipeline/run.sh" --setup-db   # crée la base et PostGIS si besoin
+  echo complet > "$WORK/mode"; rm -rf "$WORK/base_tiles"
+  [ -z "$COMPLET" ] || { log "rendu complet demandé"; return 0; }
+  r2_pret || { log "pas de clés R2 : pas d'état précédent, rendu complet"; return 0; }
+  rclone copyto "r2:$R2_BUCKET/$ETAT_META" "$WORK/etat.json" --s3-no-check-bucket 2>/dev/null \
+    || { log "pas d'état précédent dans R2 : rendu complet (il servira de référence)"; return 0; }
+  local pipe_avant reglages_avant
+  pipe_avant=$(python3 -c "import json;print(json.load(open('$WORK/etat.json')).get('pipeline',''))")
+  reglages_avant=$(python3 -c "import json;print(json.load(open('$WORK/etat.json')).get('reglages',''))")
+  [ "$pipe_avant" = "$(empreinte_pipeline)" ] || { log "le pipeline/style a changé depuis le dernier rendu : rendu complet"; return 0; }
+  [ "$reglages_avant" = "$(reglages)" ] || { log "commune ou zooms changés : rendu complet"; return 0; }
+  rclone copyto "r2:$R2_BUCKET/$ETAT_SQL" "$WORK/etat.sql.gz" --s3-no-check-bucket \
+    && rclone copyto "r2:$R2_BUCKET/$R2_OBJECT" "$WORK/base.pmtiles" --s3-no-check-bucket \
+    || { log "état ou PMTiles précédent introuvable : rendu complet"; return 0; }
+  gunzip -c "$WORK/etat.sql.gz" | psql -q -U postgres -h localhost -p 5433 -d strassenraumkarte -v ON_ERROR_STOP=1 >/dev/null
+  python3 "$ROOT/scripts/tuiles_outils.py" vers-dossier "$WORK/base.pmtiles" "$WORK/base_tiles"
+  echo incremental > "$WORK/mode"
+  log "état précédent chargé (données du $(python3 -c "import json;print(json.load(open('$WORK/etat.json')).get('osm_timestamp',''))")) : rendu incrémental"
+}
 phase_sql() {
   demarrer_postgres; emprise
   log "import et préparation SQL"
   bash "$ROOT/pipeline/run.sh" --setup-db --data "$WORK/source.osm.pbf" --bbox "$BBOX" --refresh --skip-render
 }
+phase_diff() {
+  demarrer_postgres; emprise
+  local ts; ts=$(cat "$WORK/osm_timestamp" 2>/dev/null || true)
+  render_diff snapshot --area "$AREA" --slot new ${ts:+--osm-timestamp "$ts"}
+  : > "$WORK/tuiles_changees.txt"
+  [ "$(cat "$WORK/mode" 2>/dev/null)" = incremental ] || { log "rendu complet : pas de comparaison"; return 0; }
+  render_diff diff --area "$AREA" --out "$WORK/changes.geojson"
+  python3 "$ROOT/pipeline/update/tile_list.py" --changes "$WORK/changes.geojson" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
+    --buffer-m 15 --buffer-px 32 --out "$WORK/tuiles_touchees.txt" --summary "$WORK/summary.json"
+  grep -Fxf "$WORK/tuiles.txt" "$WORK/tuiles_touchees.txt" > "$WORK/tuiles_changees.txt" || true   # seulement les tuiles de la commune
+  log "tuiles touchées par les changements : $(wc -l < "$WORK/tuiles_changees.txt") sur $NB"
+}
 phase_tuiles() {
   demarrer_postgres; emprise
-  rm -rf "$WORK/tiles"
-  log "rendu : $NB tuiles, zooms $ZMIN-$ZMAX, $JOBS processus"
+  local mode; mode=$(cat "$WORK/mode" 2>/dev/null || echo complet)
   export QT_QPA_PLATFORM=offscreen
-  bash "$ROOT/pipeline/render/render_tiles.sh" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
-    --tile-list "$WORK/tuiles.txt" --jobs "$JOBS" --out "$WORK/tiles"
+  rm -rf "$WORK/tiles" "$WORK/staging"
+  if [ "$mode" = complet ]; then
+    log "rendu complet : $NB tuiles, zooms $ZMIN-$ZMAX, $JOBS processus"
+    bash "$ROOT/pipeline/render/render_tiles.sh" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
+      --tile-list "$WORK/tuiles.txt" --jobs "$JOBS" --out "$WORK/tiles"
+    echo "$NB" > "$WORK/n_changees"
+  else
+    local n; n=$(wc -l < "$WORK/tuiles_changees.txt")
+    mkdir -p "$WORK/tiles"; rsync -a "$WORK/base_tiles/" "$WORK/tiles/"
+    echo 0 > "$WORK/n_changees"
+    if [ "$n" -gt 0 ]; then
+      log "rendu incrémental : $n tuiles touchées (métatuiles entières), $JOBS processus"
+      bash "$ROOT/pipeline/render/render_tiles.sh" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
+        --tile-list "$WORK/tuiles_changees.txt" --whole-metatiles --jobs "$JOBS" --out "$WORK/staging"
+      python3 "$ROOT/scripts/tuiles_outils.py" garder-changees "$WORK/staging" "$WORK/base_tiles"
+      rsync -a "$WORK/staging/" "$WORK/tiles/"
+      find "$WORK/staging" -name '*.webp' | wc -l > "$WORK/n_changees"
+    else
+      log "aucune tuile à refaire"
+    fi
+    log "$(cat "$WORK/n_changees") tuiles réellement différentes de l'état précédent"
+  fi
   local ok; ok=$(find "$WORK/tiles" -name '*.webp' | wc -l)
-  log "$ok tuiles rendues sur $NB attendues"
-  [ "$ok" -ge $((NB * 95 / 100)) ] || { log "ERREUR : rendu incomplet"; exit 1; }
+  log "$ok tuiles au total sur $NB attendues"
+  [ "$ok" -ge $((NB * 95 / 100)) ] || { log "ERREUR : jeu de tuiles incomplet"; exit 1; }
 }
 phase_pmtiles() {
   emprise
   python3 "$ROOT/scripts/tuiles_vers_pmtiles.py" "$WORK/tiles" "$WORK/nancy.pmtiles" --nom "Nancy" --bounds "$BBOX"
 }
 phase_envoi() {
-  if [ -z "${R2_ACCESS_KEY_ID:-}" ]; then log "pas de clés R2 : fichier laissé dans $WORK/nancy.pmtiles"; return; fi
-  export RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
-         RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
-         RCLONE_CONFIG_R2_ENDPOINT="https://${R2_ACCOUNT_ID:?R2_ACCOUNT_ID manquant}.r2.cloudflarestorage.com"
-  log "envoi vers r2:$R2_BUCKET/$R2_OBJECT"
-  rclone copyto "$WORK/nancy.pmtiles" "r2:$R2_BUCKET/$R2_OBJECT" --s3-no-check-bucket --s3-upload-concurrency 4
+  r2_pret || { log "pas de clés R2 : fichier laissé dans $WORK/nancy.pmtiles, état non enregistré"; return 0; }
+  demarrer_postgres; emprise
+  local mode n; mode=$(cat "$WORK/mode" 2>/dev/null || echo complet); n=$(cat "$WORK/n_changees" 2>/dev/null || echo 0)
+  if [ "$mode" = complet ] || [ "$n" -gt 0 ]; then
+    log "envoi vers r2:$R2_BUCKET/$R2_OBJECT"
+    rclone copyto "$WORK/nancy.pmtiles" "r2:$R2_BUCKET/$R2_OBJECT" --s3-no-check-bucket --s3-upload-concurrency 4
+  else
+    log "aucune tuile changée : nancy.pmtiles reste tel quel dans R2"
+  fi
+  # nouvel état : seulement une fois les tuiles en ligne (le fichier de réglages en dernier)
+  render_diff promote --area "$AREA"
+  pg_dump -U postgres -h localhost -p 5433 -d strassenraumkarte -n srk_update -T srk_update.diff_rows --no-owner | gzip -6 > "$WORK/etat.sql.gz"
+  python3 - "$WORK/etat.json" "$(cat "$WORK/osm_timestamp" 2>/dev/null)" "$(empreinte_pipeline)" "$(reglages)" "$NB" <<'PY'
+import json, sys, datetime
+json.dump({"osm_timestamp": sys.argv[2], "pipeline": sys.argv[3], "reglages": sys.argv[4], "tuiles": int(sys.argv[5]),
+           "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}, open(sys.argv[1], "w"))
+PY
+  rclone copyto "$WORK/etat.sql.gz" "r2:$R2_BUCKET/$ETAT_SQL" --s3-no-check-bucket
+  rclone copyto "$WORK/etat.json" "r2:$R2_BUCKET/$ETAT_META" --s3-no-check-bucket
+  log "état enregistré ($(du -h "$WORK/etat.sql.gz" | cut -f1))"
 }
 
 for p in "${PHASES[@]}"; do
-  case "$p" in donnees|sql|tuiles|pmtiles|envoi) ;; *) echo "phase inconnue : $p" >&2; exit 2;; esac
+  case "$p" in donnees|etat|sql|diff|tuiles|pmtiles|envoi) ;; *) echo "phase inconnue : $p" >&2; exit 2;; esac
   log "=== phase $p ==="; "phase_$p"
 done
 log "terminé"

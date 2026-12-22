@@ -14,12 +14,20 @@ Une étape par phase de `scripts/nancy.sh`, dans l'image `docker/Dockerfile` (QG
 1. **Données** : liste des tuiles de la commune (`scripts/tuiles_commune.py`) et données OSM du jour (nœuds, chemins et multipolygones de la
    commune, marge de 400 m), demandées dans l'ordre à `https://overpass.osm.simonpct.fr`, puis à l'instance publique `overpass-api.de`,
    puis, en dernier recours, à l'extrait Lorraine quotidien de Geofabrik. Chaque basculement est signalé par un avertissement dans le journal. Au lancement manuel, la source `perso` n'utilise que ton Overpass et échoue plutôt que de se replier sur des données plus anciennes ;
-2. **SQL** : import dans PostGIS et préparation (base recréée à chaque fois) ;
-3. **Tuiles** : rendu QGIS, puis contrôle (rien n'est envoyé si moins de 95 % des tuiles sont rendues) ;
-4. **PMTiles** : conversion en `nancy.pmtiles` (`scripts/tuiles_vers_pmtiles.py`) ;
-5. **Envoi** : copie dans le bucket R2 `osm-simonpct-fr-tuiles`, lu par `public/carte.html` via https://tuiles.osm.simonpct.fr/nancy.pmtiles (au-delà du zoom 20, la tuile du zoom 20 est agrandie).
+2. **État** : lecture dans R2 de l'état du rendu précédent (`etat/nancy-etat.json`, `etat/nancy-etat.sql.gz` et `nancy.pmtiles`) ;
+3. **SQL** : import dans PostGIS et préparation (base recréée à chaque fois) ;
+4. **Changements** : copie des tables préparées et comparaison avec celles du rendu précédent (`pipeline/update/render_diff.py`, venu de la Straßenraumkarte),
+   puis liste des tuiles touchées (`pipeline/update/tile_list.py`) ;
+5. **Tuiles** : rendu QGIS, puis contrôle du nombre de tuiles (rien n'est envoyé s'il en manque plus de 5 %) ;
+6. **PMTiles** : conversion en `nancy.pmtiles` (`scripts/tuiles_vers_pmtiles.py`) ;
+7. **Envoi** : copie dans le bucket R2 `osm-simonpct-fr-tuiles` (lu par `public/carte.html` via https://tuiles.osm.simonpct.fr/nancy.pmtiles ; au-delà du zoom 20, la tuile du zoom 20 est agrandie), puis enregistrement du nouvel état.
 
-L'étape 5 s'active avec les secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` et la variable `R2_ENABLED=true`
+**Rendu incrémental.** Quand un état précédent existe, seules les métatuiles touchées par un changement sont rendues ; les tuiles dont les pixels
+ne changent pas sont écartées, et les autres remplacent les anciennes dans le PMTiles (le reste vient de l'ancien fichier). Le rendu est **complet**
+sans état précédent, si le dossier `pipeline/` (SQL, Lua, style, rendu) ou la commune ou les zooms ont changé depuis, ou si « complet » est coché au lancement manuel.
+Les tuiles proches d'un changement peuvent différer légèrement d'un rendu complet (étiquettes, ombres, découpes) : un rendu complet de temps en temps remet tout à plat.
+
+L'étape 7 s'active avec les secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` et la variable `R2_ENABLED=true`
 (ou en cochant « publier »). Sinon `nancy.pmtiles` reste en artefact 3 jours, et le workflow « publier Nancy dans R2 » peut le reprendre.
 Ce dernier se lance seul à la fin d'un rendu réussi et ne renvoie rien si le fichier est déjà en ligne.
 
@@ -30,7 +38,7 @@ Le même script tourne sur n'importe quelle machine Docker :
     docker run --rm -v "$PWD":/repo -v /chemin/travail:/work osm-nancy donnees                   # ou une seule phase
 
 Réglages par variables d'environnement : `COMMUNE`, `ZMIN`, `ZMAX`, `JOBS` (1 par défaut ; environ 4 Go de mémoire par processus),
-`SOURCE` (`overpass`, `perso` ou `geofabrik`), `OVERPASS_URLS`, `DATA`. Un rendu complet prend environ une heure avec un seul processus.
+`SOURCE` (`overpass`, `perso` ou `geofabrik`), `OVERPASS_URLS`, `DATA`. Un rendu complet prend environ une heure avec un seul processus (30 minutes avec 3 sur un dépôt public).
 
 ## GitHub Actions (`.github/workflows/deploy.yml`)
 
