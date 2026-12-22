@@ -67,7 +67,7 @@ telecharger_overpass() {   # $1 = instance ; nœuds, chemins et multipolygones d
   [ "$ok" = 1 ] || return 1
   [ "$(stat -c %s "$WORK/source.osm")" -gt 100000 ] || { log "réponse Overpass trop petite"; return 1; }
   osmium sort "$WORK/source.osm" -o "$WORK/source.osm.pbf" --overwrite || return 1
-  grep -m1 -oE 'timestamp_osm_base="[^"]+"' "$WORK/source.osm" | cut -d'"' -f2 > "$WORK/osm_timestamp" || true
+  grep -m1 -oE 'osm_base="[^"]+"' "$WORK/source.osm" | cut -d'"' -f2 > "$WORK/osm_timestamp" || true
   log "données Overpass du $(cat "$WORK/osm_timestamp" 2>/dev/null)"
 }
 telecharger_geofabrik() {
@@ -113,16 +113,17 @@ phase_etat() {
   echo complet > "$WORK/mode"; rm -rf "$WORK/base_tiles"
   [ -z "$COMPLET" ] || { log "rendu complet demandé"; return 0; }
   r2_pret || { log "pas de clés R2 : pas d'état précédent, rendu complet"; return 0; }
-  rclone copyto "r2:$R2_BUCKET/$ETAT_META" "$WORK/etat.json" --s3-no-check-bucket 2>/dev/null \
-    || { log "pas d'état précédent dans R2 : rendu complet (il servira de référence)"; return 0; }
+  rm -f "$WORK/etat.json" "$WORK/etat.sql.gz" "$WORK/base.pmtiles"
+  rclone copyto "r2:$R2_BUCKET/$ETAT_META" "$WORK/etat.json" --s3-no-check-bucket 2>/dev/null || true
+  [ -s "$WORK/etat.json" ] || { log "pas d'état précédent dans R2 : rendu complet (il servira de référence)"; return 0; }   # rclone renvoie 0 si le fichier manque
   local pipe_avant reglages_avant
   pipe_avant=$(python3 -c "import json;print(json.load(open('$WORK/etat.json')).get('pipeline',''))")
   reglages_avant=$(python3 -c "import json;print(json.load(open('$WORK/etat.json')).get('reglages',''))")
   [ "$pipe_avant" = "$(empreinte_pipeline)" ] || { log "le pipeline/style a changé depuis le dernier rendu : rendu complet"; return 0; }
   [ "$reglages_avant" = "$(reglages)" ] || { log "commune ou zooms changés : rendu complet"; return 0; }
-  rclone copyto "r2:$R2_BUCKET/$ETAT_SQL" "$WORK/etat.sql.gz" --s3-no-check-bucket \
-    && rclone copyto "r2:$R2_BUCKET/$R2_OBJECT" "$WORK/base.pmtiles" --s3-no-check-bucket \
-    || { log "état ou PMTiles précédent introuvable : rendu complet"; return 0; }
+  rclone copyto "r2:$R2_BUCKET/$ETAT_SQL" "$WORK/etat.sql.gz" --s3-no-check-bucket || true
+  rclone copyto "r2:$R2_BUCKET/$R2_OBJECT" "$WORK/base.pmtiles" --s3-no-check-bucket || true
+  [ -s "$WORK/etat.sql.gz" ] && [ -s "$WORK/base.pmtiles" ] || { log "état ou PMTiles précédent introuvable : rendu complet"; return 0; }
   gunzip -c "$WORK/etat.sql.gz" | psql -q -U postgres -h localhost -p 5433 -d strassenraumkarte -v ON_ERROR_STOP=1 >/dev/null
   python3 "$ROOT/scripts/tuiles_outils.py" vers-dossier "$WORK/base.pmtiles" "$WORK/base_tiles"
   echo incremental > "$WORK/mode"
