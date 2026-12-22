@@ -15,9 +15,9 @@ on:
         type: boolean
         default: false
       source:
-        description: "Source des données OSM"
+        description: "Source OSM : overpass = ton Overpass puis l'instance publique puis Geofabrik ; perso = ton Overpass seulement (échec s'il ne répond pas) ; geofabrik = extrait de la veille"
         type: choice
-        options: [overpass, geofabrik]
+        options: [overpass, perso, geofabrik]
         default: overpass
       jobs:
         description: "Processus de rendu en parallèle (4 vCPU et 16 Go sur un dépôt public)"

@@ -13,7 +13,7 @@ Une étape par phase de `scripts/nancy.sh`, dans l'image `docker/Dockerfile` (QG
 
 1. **Données** : liste des tuiles de la commune (`scripts/tuiles_commune.py`) et données OSM du jour (nœuds, chemins et multipolygones de la
    commune, marge de 400 m), demandées dans l'ordre à `https://overpass.osm.simonpct.fr`, puis à l'instance publique `overpass-api.de`,
-   puis, en dernier recours, à l'extrait Lorraine quotidien de Geofabrik. Chaque basculement est signalé par un avertissement dans le journal ;
+   puis, en dernier recours, à l'extrait Lorraine quotidien de Geofabrik. Chaque basculement est signalé par un avertissement dans le journal. Au lancement manuel, la source `perso` n'utilise que ton Overpass et échoue plutôt que de se replier sur des données plus anciennes ;
 2. **SQL** : import dans PostGIS et préparation (base recréée à chaque fois) ;
 3. **Tuiles** : rendu QGIS, puis contrôle (rien n'est envoyé si moins de 95 % des tuiles sont rendues) ;
 4. **PMTiles** : conversion en `nancy.pmtiles` (`scripts/tuiles_vers_pmtiles.py`) ;
@@ -30,7 +30,7 @@ Le même script tourne sur n'importe quelle machine Docker :
     docker run --rm -v "$PWD":/repo -v /chemin/travail:/work osm-nancy donnees                   # ou une seule phase
 
 Réglages par variables d'environnement : `COMMUNE`, `ZMIN`, `ZMAX`, `JOBS` (1 par défaut ; environ 4 Go de mémoire par processus),
-`SOURCE` (`overpass` ou `geofabrik`), `OVERPASS_URLS`, `DATA`. Un rendu complet prend environ une heure avec un seul processus.
+`SOURCE` (`overpass`, `perso` ou `geofabrik`), `OVERPASS_URLS`, `DATA`. Un rendu complet prend environ une heure avec un seul processus.
 
 ## GitHub Actions (`.github/workflows/deploy.yml`)
 

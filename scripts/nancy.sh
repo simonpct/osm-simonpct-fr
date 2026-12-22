@@ -12,7 +12,7 @@
 # Pour enchaîner les phases dans des appels séparés (étapes d'un workflow), la base PostgreSQL
 # doit survivre entre les appels : monter /var/lib/postgresql sur un volume.
 # Variables : COMMUNE ZMIN ZMAX JOBS R2_BUCKET R2_OBJECT, et pour les données :
-#   SOURCE=overpass (défaut) | geofabrik ; OVERPASS_URLS (instances essayées dans l'ordre, séparées par des espaces) ;
+#   SOURCE=overpass (défaut, avec replis) | perso (seulement overpass.osm.simonpct.fr, échec sinon) | geofabrik ; OVERPASS_URLS (instances essayées dans l'ordre, séparées par des espaces) ;
 #   DATA (extrait Geofabrik, dernier recours). Ordre par défaut : overpass.osm.simonpct.fr, overpass-api.de, Geofabrik.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,8 +46,16 @@ telecharger_overpass() {   # $1 = instance ; nœuds, chemins et multipolygones d
   local q="[out:xml][timeout:900];(node($box);way($box);)->.a;rel(bw.a)[type=multipolygon]->.r;(.a;.r;>>;);out meta;"
   log "requête Overpass sur $url ($box)"
   rm -f "$WORK/source.osm"
-  curl -fS --retry 2 --retry-delay 5 --max-time 1200 -A "osm-simonpct-fr-render (+https://github.com/simonpct/osm-simonpct-fr)" \
-    "$url" --data-urlencode "data=$q" -o "$WORK/source.osm" || return 1
+  # Un Overpass « froid » peut dépasser le délai de son proxy (504 après 15 s) alors qu'il continue
+  # de travailler : on réessaie plusieurs fois, en laissant le temps au serveur de chauffer.
+  local essai ok=0
+  for essai in 1 2 3 4 5; do
+    if curl -fS --max-time 1200 -A "osm-simonpct-fr-render (+https://github.com/simonpct/osm-simonpct-fr)" \
+         "$url" --data-urlencode "data=$q" -o "$WORK/source.osm"; then ok=1; break; fi
+    log "essai $essai/5 échoué sur $url"
+    [ "$essai" -lt 5 ] && sleep 45
+  done
+  [ "$ok" = 1 ] || return 1
   grep -q '<node ' "$WORK/source.osm" || { log "réponse Overpass sans données ($(head -c 120 "$WORK/source.osm" | tr '\n' ' '))"; return 1; }
   [ "$(stat -c %s "$WORK/source.osm")" -gt 100000 ] || { log "réponse Overpass trop petite"; return 1; }
   osmium sort "$WORK/source.osm" -o "$WORK/source.osm.pbf" --overwrite || return 1
@@ -62,6 +70,10 @@ telecharger_geofabrik() {
 phase_donnees() {
   python3 "$ROOT/scripts/tuiles_commune.py" "$COMMUNE" "$ZMIN" "$ZMAX" "$WORK/tuiles.txt" | tee "$WORK/commune.txt"
   rm -f "$WORK/source.osm.pbf" "$WORK/source.osm"
+  if [ "$SOURCE" = perso ]; then
+    telecharger_overpass "${OVERPASS_URLS%% *}" || { log "ERREUR : l'Overpass perso n'a pas fourni les données (SOURCE=perso : pas de repli)"; exit 1; }
+    return 0
+  fi
   if [ "$SOURCE" = overpass ]; then
     local u
     for u in $OVERPASS_URLS; do
