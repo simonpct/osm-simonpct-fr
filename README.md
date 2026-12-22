@@ -7,7 +7,7 @@ Site de présentation de projets OpenStreetMap (`public/`) et pipeline de rendu 
 ## Tuiles de Nancy (rendu sur GitHub Actions)
 
 Les tuiles de la commune de Nancy (INSEE 54395), zooms 15 à 20 (32 236 tuiles), sont rendues
-**deux fois par jour** (03:17 et 15:17 UTC) par le workflow `.github/workflows/render-nancy.yml`,
+**une fois par semaine** (lundi, 03:17 UTC) par le workflow `.github/workflows/render-nancy.yml`,
 ou à la demande (onglet Actions, « Run workflow »). Une étape par phase de `scripts/nancy.sh`,
 dans l'image `docker/Dockerfile` (QGIS 4.4, PostGIS, osm2pgsql, pmtiles, rclone) :
 
@@ -27,7 +27,7 @@ Le même script tourne sur n'importe quelle machine Docker :
     docker run --rm -v "$PWD":/repo -v /chemin/travail:/work osm-nancy donnees                   # ou une seule phase
 
 Réglages par variables d'environnement : `COMMUNE`, `ZMIN`, `ZMAX`, `JOBS` (1 par défaut : environ 7 Go de mémoire par processus), `DATA`.
-Le quota gratuit d'un dépôt privé est de 2 000 minutes par mois : surveiller la durée des exécutions.
+Le quota gratuit d'un dépôt privé est de 2 000 minutes par mois : un rendu par semaine y tient largement.
 
 ## GitHub Actions (`.github/workflows/deploy.yml`)
 
