@@ -1,9 +1,8 @@
 name: publier Nancy dans R2
 # Prend nancy.pmtiles (artefact d'un rendu réussi, conservé 3 jours), l'envoie dans R2,
-# vérifie la taille, puis supprime les anciens fichiers (metropole.pmtiles, test/gare-test.pmtiles).
-# Se lance tout seul à la fin d'un rendu réussi : envoi seulement (sans supprimer les anciens fichiers,
-# tant que le site lit encore l'ancien PMTiles). Le nettoyage se lance à la main, après le déploiement.
-# Ne déploie pas le site : `npx wrangler deploy` reste à lancer depuis le Mac.
+# et vérifie la taille. Se lance tout seul à la fin d'un rendu réussi (sans rien renvoyer si le rendu
+# a déjà publié lui-même), ou à la main pour reprendre l'artefact d'un ancien run.
+# Ne déploie pas le site : le Worker ne change que si public/ change (workflow « mise en ligne du site »).
 on:
   workflow_run:
     workflows: ["rendu de Nancy"]
@@ -14,10 +13,6 @@ on:
         description: "Numéro du run « rendu de Nancy » (vide : le dernier réussi)"
         type: string
         default: ""
-      supprimer_anciens:
-        description: "Supprimer metropole.pmtiles et test/gare-test.pmtiles après l'envoi"
-        type: boolean
-        default: true
 permissions:
   contents: read
   actions: read
@@ -60,10 +55,3 @@ jobs:
           remote=$(rclone lsjson "r2:$BUCKET/nancy.pmtiles" --s3-no-check-bucket | jq '.[0].Size')
           echo "local $local, R2 $remote"
           [ "$local" = "$remote" ]
-      - name: Supprimer les anciens fichiers
-        if: inputs.supprimer_anciens
-        run: |
-          for f in metropole.pmtiles test/gare-test.pmtiles; do
-            rclone deletefile "r2:$BUCKET/$f" --s3-no-check-bucket || echo "$f absent"
-          done
-          rclone lsl "r2:$BUCKET" --s3-no-check-bucket
