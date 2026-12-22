@@ -1,0 +1,61 @@
+name: publier Nancy dans R2
+# Prend nancy.pmtiles (artefact d'un rendu réussi, conservé 3 jours), l'envoie dans R2,
+# vérifie la taille, puis supprime les anciens fichiers (metropole.pmtiles, test/gare-test.pmtiles).
+# Ne déploie pas le site : `npx wrangler deploy` reste à lancer depuis le Mac.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Numéro du run « rendu de Nancy » (vide : le dernier réussi)"
+        type: string
+        default: ""
+      supprimer_anciens:
+        description: "Supprimer metropole.pmtiles et test/gare-test.pmtiles après l'envoi"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: publier-nancy
+env:
+  BUCKET: osm-simonpct-fr-tuiles
+  RCLONE_CONFIG_R2_TYPE: s3
+  RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+  RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Installer rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+      - name: Récupérer l'artefact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="${{ inputs.run_id }}"
+          if [ -z "$id" ]; then
+            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow render-nancy.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          [ -n "$id" ] || { echo "aucun rendu réussi trouvé"; exit 1; }
+          echo "run $id"
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n nancy-pmtiles -D artefact
+          ls -l artefact
+      - name: Envoyer dans R2 et vérifier la taille
+        run: |
+          local=$(stat -c %s artefact/nancy.pmtiles)
+          [ "$local" -gt 1000000 ] || { echo "fichier trop petit ($local octets)"; exit 1; }
+          rclone copyto artefact/nancy.pmtiles "r2:$BUCKET/nancy.pmtiles" --s3-no-check-bucket --s3-upload-concurrency 4
+          remote=$(rclone lsjson "r2:$BUCKET/nancy.pmtiles" | jq '.[0].Size')
+          echo "local $local, R2 $remote"
+          [ "$local" = "$remote" ]
+      - name: Supprimer les anciens fichiers
+        if: inputs.supprimer_anciens
+        run: |
+          for f in metropole.pmtiles test/gare-test.pmtiles; do
+            rclone deletefile "r2:$BUCKET/$f" --s3-no-check-bucket || echo "$f absent"
+          done
+          rclone lsl "r2:$BUCKET" --s3-no-check-bucket
