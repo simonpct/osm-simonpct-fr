@@ -1,9 +1,10 @@
-name: rendu et mise en ligne
+name: mise en ligne du site
+# Le rendu des tuiles ne se fait plus ici : il tourne chaque nuit sur le Proxmox (voir proxmox/)
+# ou à la demande dans le workflow « rendu de Nancy ».
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "17 3 * * *"   # tous les jours à 03:17 UTC
+    paths: [public/**, wrangler.jsonc, .github/workflows/deploy.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,37 +13,9 @@ concurrency:
 jobs:
   site:
     runs-on: ubuntu-latest
-    container: qgis/qgis:4.4-trixie
-    timeout-minutes: 45
-    env:
-      BBOX: 6.172814,48.687717,6.178973,48.690082
-      DATA: https://download.geofabrik.de/europe/france/lorraine-latest.osm.pbf
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Installer PostGIS et les outils OSM
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends postgresql postgresql-postgis osm2pgsql osmium-tool \
-            python3-pil python3-psycopg2 curl ca-certificates fonts-open-sans rsync qt6-image-formats-plugins
-      - name: Démarrer PostgreSQL (port 5433)
-        run: |
-          conf=$(dirname "$(ls /etc/postgresql/*/main/postgresql.conf)")
-          sed -i 's/^port = .*/port = 5433/' "$conf/postgresql.conf"
-          printf 'local all all trust\nhost all all 127.0.0.1/32 trust\nhost all all ::1/128 trust\n' > "$conf/pg_hba.conf"
-          pg_ctlcluster "$(basename "$(dirname "$conf")")" main start
-          echo "localhost:5433:*:postgres:x" > "$HOME/.pgpass" && chmod 600 "$HOME/.pgpass"
-      - name: Générer les tuiles
-        run: bash pipeline/run.sh --setup-db --data "$DATA" --bbox "$BBOX" --zmax 21 --out "$GITHUB_WORKSPACE/public/tiles"
-      - name: Vérifier les tuiles
-        run: |
-          n=$(find public/tiles -name '*.webp' | wc -l)
-          echo "$n tuiles"
-          test "$n" -gt 1000
-      - uses: actions/upload-artifact@v4
-        with:
-          name: site
-          path: public
-          retention-days: 3
       - name: Publier sur Cloudflare
         if: vars.CLOUDFLARE_ENABLED == 'true'
         uses: cloudflare/wrangler-action@v3
