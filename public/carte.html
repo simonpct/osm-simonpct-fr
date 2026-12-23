@@ -1,21 +1,60 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Straßenraumkarte · Grand Nancy</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>html,body,#map{height:100%;margin:0}#map{background:#ededed}</style></head><body><div id="map"></div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"></script>
-<script>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css">
+<style>html,body,#map{height:100%;margin:0}#map{background:#ededed}
+#ortho{position:absolute;top:10px;left:10px;z-index:1;padding:8px 12px;background:#fff;border-radius:4px;box-shadow:0 0 0 2px rgba(0,0,0,.1);font:13px system-ui,sans-serif}
+#ortho label{display:block;margin-bottom:4px}#ortho input{display:block;width:180px;margin:0}</style></head><body><div id="map"></div>
+<div id="ortho"><label for="opacite">Orthophoto 2026 : <output id="valeur">0 %</output></label><input id="opacite" type="range" min="0" max="100" value="0" autocomplete="off"></div>
+<script src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
+<script type="module">
+import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
+
 // Nancy : une archive PMTiles unique (zooms 15 à 20), régénérée chaque semaine par GitHub Actions
-// et lue par requêtes partielles. Le zoom 21 agrandit les tuiles du zoom 20.
+// et lue par requêtes partielles. Au-delà, les tuiles du zoom 20 sont agrandies.
+// Avec des tuiles de 256 px, le zoom N de MapLibre affiche les tuiles du zoom N + 1.
 const NANCY_PMTILES = 'https://tuiles.osm.simonpct.fr/nancy.pmtiles';
+const ORTHO_WMS = 'https://www.datagrandest.fr/geoserver/grand-nancy/wms?service=WMS&version=1.1.1&request=GetMap'
+  + '&layers=GrandNancy_2026_RVB_cog&styles=&srs=EPSG:3857&bbox={bbox-epsg-3857}&width=512&height=512'
+  + '&format=image/vnd.jpeg-png&transparent=true';
 
-const nancy = L.latLngBounds([48.666842, 6.134237], [48.709273, 6.212627]);
-const attribution = '<a href="index.html">Mes projets</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · style <a href="https://github.com/osmberlin/strassenraumkarte">Straßenraumkarte</a>';
+const nancy = [6.134237, 48.666842, 6.212627, 48.709273]; // ouest, sud, est, nord
+const margeLon = (nancy[2] - nancy[0]) * 0.1, margeLat = (nancy[3] - nancy[1]) * 0.1;
 
-const map = L.map('map', {minZoom: 15, maxZoom: 21, maxBounds: nancy.pad(0.1)})
-  .setView([48.6895, 6.1759], 18);
+maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
 
-pmtiles.leafletRasterLayer(new pmtiles.PMTiles(NANCY_PMTILES),
-  {minZoom: 15, maxZoom: 21, maxNativeZoom: 20, bounds: nancy, attribution}).addTo(map);
+const map = new maplibregl.Map({
+  container: 'map',
+  center: [6.1759, 48.6895], zoom: 17, minZoom: 14, maxZoom: 20,
+  maxBounds: [[nancy[0] - margeLon, nancy[1] - margeLat], [nancy[2] + margeLon, nancy[3] + margeLat]],
+  dragRotate: false, pitchWithRotate: false, touchPitch: false,
+  attributionControl: {compact: false},
+  style: {
+    version: 8,
+    sources: {
+      nancy: {type: 'raster', url: 'pmtiles://' + NANCY_PMTILES, tileSize: 256, minzoom: 15, maxzoom: 20, bounds: nancy,
+        attribution: '<a href="index.html">Mes projets</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · style <a href="https://github.com/osmberlin/strassenraumkarte">Straßenraumkarte</a>'},
+      ortho: {type: 'raster', tiles: [ORTHO_WMS], tileSize: 512, maxzoom: 20,
+        bounds: [6.06189, 48.597264, 6.305354, 48.748772],
+        attribution: 'orthophoto 2026 © <a href="https://www.datagrandest.fr">Grand Nancy / DataGrandEst</a>'}
+    },
+    layers: [
+      {id: 'fond', type: 'background', paint: {'background-color': '#ededed'}},
+      {id: 'nancy', type: 'raster', source: 'nancy'},
+      // Masquée tant que l'opacité est nulle : aucune requête au WMS.
+      {id: 'ortho', type: 'raster', source: 'ortho', layout: {visibility: 'none'}}
+    ]
+  }
+});
+map.touchZoomRotate.disableRotation();
+map.keyboard.disableRotation();
+
+const curseur = document.getElementById('opacite');
+function reglerOrtho() {
+  const v = Number(curseur.value);
+  document.getElementById('valeur').textContent = v + ' %';
+  map.setLayoutProperty('ortho', 'visibility', v ? 'visible' : 'none');
+  map.setPaintProperty('ortho', 'raster-opacity', v / 100);
+}
+map.once('load', () => { curseur.addEventListener('input', reglerOrtho); reglerOrtho(); });
 </script></body></html>
