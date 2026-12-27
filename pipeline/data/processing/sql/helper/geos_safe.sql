@@ -143,9 +143,9 @@ BEGIN
 END;
 $$;
 
--- Union of a geometry collection (ST_UnaryUnion); retried with OverlayNG
--- snap-rounding on a 1 mm grid. A second failure aborts: there is no neutral
--- fallback for a union.
+-- Union of a geometry collection (ST_UnaryUnion). On a GEOS error: retried on a
+-- 1 mm grid, then with every part repaired (ST_MakeValid) on a 1 mm and a 1 cm
+-- grid. There is no neutral fallback for a union: the last attempt may abort.
 CREATE OR REPLACE FUNCTION geos_safe_union(g geometry)
 RETURNS geometry
 LANGUAGE plpgsql
@@ -153,12 +153,25 @@ STABLE
 STRICT
 PARALLEL UNSAFE
 AS $$
+DECLARE
+    valid geometry;
 BEGIN
     BEGIN
         RETURN ST_UnaryUnion(g);
     EXCEPTION WHEN internal_error THEN
         NULL;
     END;
-    RETURN ST_UnaryUnion(g, metres(0.001));
+    BEGIN
+        RETURN ST_UnaryUnion(g, metres(0.001));
+    EXCEPTION WHEN internal_error THEN
+        NULL;
+    END;
+    SELECT ST_Collect(ST_MakeValid(d.geom)) INTO valid FROM ST_Dump(g) AS d;
+    BEGIN
+        RETURN ST_UnaryUnion(valid, metres(0.001));
+    EXCEPTION WHEN internal_error THEN
+        RAISE NOTICE 'geos_safe_union: retrying on a 1 cm grid';
+    END;
+    RETURN ST_UnaryUnion(valid, metres(0.01));
 END;
 $$;
