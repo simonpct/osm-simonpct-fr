@@ -7,3 +7,4 @@ pipeline/logs/
 __pycache__/
 public/tiles/
 pipeline/style/strassenraumkarte-gare.qgz
+pipeline/data/parking/

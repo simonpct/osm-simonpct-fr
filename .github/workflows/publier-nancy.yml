@@ -47,6 +47,9 @@ jobs:
           ls -l artefact
       - name: Envoyer dans R2 et vérifier la taille
         run: |
+          if [ -s artefact/nancy-calques.pmtiles ]; then
+            rclone copyto artefact/nancy-calques.pmtiles "r2:$BUCKET/nancy-calques.pmtiles" --s3-no-check-bucket
+          fi
           local=$(stat -c %s artefact/nancy.pmtiles)
           [ "$local" -gt 1000000 ] || { echo "fichier trop petit ($local octets)"; exit 1; }
           remote=$(rclone lsjson "r2:$BUCKET/nancy.pmtiles" --s3-no-check-bucket 2>/dev/null | jq '.[0].Size // 0')

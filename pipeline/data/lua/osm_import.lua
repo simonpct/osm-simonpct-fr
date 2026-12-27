@@ -759,9 +759,60 @@ tables.pt_route_member = osm2pgsql.define_table({
         { column = 'text_colour', type = 'text' },
         { column = 'route', type = 'text' },
         { column = 'node_id', type = 'bigint' },
+        { column = 'way_id', type = 'bigint' },   -- chemins parcourus : tracé des lignes
         { column = 'role', type = 'text' },
     }
 })
+
+-- Points of interest (shops, food, services) and train stations, drawn as icons.
+-- One point per object (centroid for areas), not rendered in the raster tiles:
+-- exported to the web map's vector layers (scripts/calques.py).
+-- category = icon name in public/icones/.
+local poi_amenity = {
+    cafe = 'cafe', restaurant = 'restaurant', fast_food = 'fast_food', bar = 'bar', pub = 'beer',
+    ice_cream = 'ice_cream', pharmacy = 'pharmacy', bank = 'bank', post_office = 'post',
+    cinema = 'cinema', theatre = 'theatre', library = 'library', police = 'police',
+    townhall = 'town_hall', doctors = 'doctor', dentist = 'dentist', place_of_worship = 'place_of_worship',
+}
+local poi_shop = {
+    bakery = 'bakery', pastry = 'bakery', supermarket = 'grocery', greengrocer = 'grocery',
+    convenience = 'convenience', clothes = 'clothing', shoes = 'shoe', hairdresser = 'hairdresser',
+    florist = 'florist', optician = 'optician', jewelry = 'jewelry', alcohol = 'alcohol',
+    wine = 'alcohol', mobile_phone = 'mobile_phone', confectionery = 'confectionery',
+    chocolate = 'confectionery', hardware = 'hardware', doityourself = 'hardware',
+}
+local poi_tourism = { hotel = 'lodging', hostel = 'lodging', museum = 'museum', gallery = 'art_gallery' }
+
+local function poi_category(tags)
+    if tags.railway == 'station' and tags.station ~= 'subway' and tags.station ~= 'light_rail' and tags.station ~= 'monorail' then
+        return 'station'
+    end
+    local shop = tags.shop
+    if shop and shop ~= 'no' and shop ~= 'vacant' then
+        return poi_shop[shop] or 'shop'
+    end
+    return poi_amenity[tags.amenity] or poi_tourism[tags.tourism]
+end
+
+tables.poi = osm2pgsql.define_table({
+    name = 'poi',
+    ids = { type = 'any', type_column = 'osm_type', id_column = 'osm_id' },
+    columns = {
+        { column = 'category', type = 'text' },
+        { column = 'name', type = 'text' },
+        { column = 'opening_hours', type = 'text' },
+        { column = 'wheelchair', type = 'text' },
+        { column = 'geom', type = 'point', projection = tonumber(os.getenv('CRS')) or 3857, not_null = true },
+    }
+})
+
+local function add_poi(tags, geometry)
+    local category = poi_category(tags)
+    if category then
+        tables.poi:insert({ category = category, name = tags.name, opening_hours = tags.opening_hours,
+            wheelchair = tags.wheelchair, geom = geometry() })
+    end
+end
 
 -- Raw step/handrail/ramp tags. No geometry: highway_steps.sql joins on
 -- osm_type/osm_id and resolves the side columns. Kept off highway, which
@@ -2454,6 +2505,10 @@ function osm2pgsql.process_way(object)
         return
     end
 
+    if object.is_closed then
+        add_poi(object.tags, function() return object:as_polygon():centroid() end)
+    end
+
     -- housenumber (as centroids)
     if object.tags["addr:housenumber"] and not (object.tags.name or object.tags["disused:name"] or object.tags.amenity or object.tags["disused:amenity"] or object.tags.shop or object.tags["disused:shop"] or object.tags.healthcare or object.tags.office or object.tags.leisure or object.tags.craft) then
         process(object, object:as_polygon():centroid(), tables.housenumber, layers.housenumber.attributes)
@@ -2629,7 +2684,14 @@ function osm2pgsql.process_relation(object)
     -- bus/trolleybus routes: remember their stop and platform nodes
     if object.tags.type == 'route' and is_in(object.tags.route, {'bus', 'trolleybus'}) and object.tags.ref then
         for _, member in ipairs(object.members) do
-            if member.type == 'n' then
+            if member.type == 'w' and not (member.role or ''):find('^platform') then
+                tables.pt_route_member:insert({
+                    ref = object.tags.ref,
+                    colour = object.tags.colour,
+                    route = object.tags.route,
+                    way_id = member.ref,
+                })
+            elseif member.type == 'n' then
                 local role = member.role or ''
                 if role:find('^stop') or role:find('^platform') then
                     tables.pt_route_member:insert({
@@ -2653,6 +2715,8 @@ function osm2pgsql.process_relation(object)
 
     if object.tags.type == 'multipolygon' then
         local mp = object:as_multipolygon()
+
+        add_poi(object.tags, function() return mp:centroid() end)
 
         -- housenumber (as centroids)
         if object.tags["addr:housenumber"] and not (object.tags.name or object.tags["disused:name"] or object.tags.amenity or object.tags["disused:amenity"] or object.tags.shop or object.tags["disused:shop"] or object.tags.healthcare or object.tags.office or object.tags.leisure or object.tags.craft) then
@@ -2777,6 +2841,8 @@ function osm2pgsql.process_node(object)
     if is_in(object.tags.location, {'indoor', 'underground'}) or tag_present(object.tags.indoor) then
         return
     end
+
+    add_poi(object.tags, function() return object:as_point() end)
 
     -- housenumber
     if object.tags["addr:housenumber"] and not (object.tags.name or object.tags["disused:name"] or object.tags.amenity or object.tags["disused:amenity"] or object.tags.shop or object.tags["disused:shop"] or object.tags.healthcare or object.tags.office or object.tags.leisure or object.tags.craft) then

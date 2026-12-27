@@ -84,8 +84,8 @@ SELECT
     'kerb' AS class,
     COALESCE(c.layer, 0) AS layer,
     ST_MakeLine(
-        ST_Translate(n.geom,  metres(c.width / 2) * cos(c.az), -metres(c.width / 2) * sin(c.az)),
-        ST_Translate(n.geom, -metres(c.width / 2) * cos(c.az),  metres(c.width / 2) * sin(c.az))
+        ST_Translate(n.geom, -metres(c.width / 2) * cos(c.az),  metres(c.width / 2) * sin(c.az)),
+        ST_Translate(n.geom,  metres(c.width / 2) * cos(c.az), -metres(c.width / 2) * sin(c.az))
     ) AS geom
 FROM barrier_node AS n
 CROSS JOIN LATERAL (
@@ -112,8 +112,8 @@ SELECT
     'kerb' AS class,
     COALESCE(e.layer, 0) AS layer,
     ST_MakeLine(
-        ST_Translate(e.pt,  metres(e.width / 2) * cos(e.az), -metres(e.width / 2) * sin(e.az)),
-        ST_Translate(e.pt, -metres(e.width / 2) * cos(e.az),  metres(e.width / 2) * sin(e.az))
+        ST_Translate(e.pt, -metres(e.width / 2) * cos(e.az),  metres(e.width / 2) * sin(e.az)),
+        ST_Translate(e.pt,  metres(e.width / 2) * cos(e.az), -metres(e.width / 2) * sin(e.az))
     ) AS geom
 FROM (
     SELECT DISTINCT ON (h.osm_id, ends.k)

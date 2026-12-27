@@ -22,6 +22,14 @@ Une étape par phase de `scripts/nancy.sh`, dans l'image `docker/Dockerfile` (QG
 6. **PMTiles** : conversion en `nancy.pmtiles` (`scripts/tuiles_vers_pmtiles.py`) ;
 7. **Envoi** : copie dans le bucket R2 `osm-simonpct-fr-tuiles` (lu par `public/carte.html` via https://tuiles.osm.simonpct.fr/nancy.pmtiles ; au-delà du zoom 20, la tuile du zoom 20 est agrandie), puis enregistrement du nouvel état.
 
+**Calques vectoriels.** Les POI, les arrêts, les lignes de bus et de trolleybus et les entrées des bâtiments ne sont pas
+dans les images : `scripts/calques.py` les exporte de PostGIS vers `nancy-calques.pmtiles` (à la fin de l'étape 3, envoyé à
+chaque publication), et `public/calques.js` les affiche dans MapLibre (cases à cocher, fiche au clic).
+
+**Voitures garées.** `scripts/stationnement.py` tire les lignes de stationnement des tags OSM `parking:*` (avec
+[street_parking.py](https://github.com/SupaplexOSM/street_parking.py)) ; le pipeline y place les véhicules. Une rue sans ces tags reste vide.
+La page affiche la date des données du dernier rendu publié (`nancy-maj.json`).
+
 **Rendu incrémental.** Quand un état précédent existe, seules les métatuiles touchées par un changement sont rendues ; les tuiles dont les pixels
 ne changent pas sont écartées, et les autres remplacent les anciennes dans le PMTiles (le reste vient de l'ancien fichier). Le rendu est **complet**
 sans état précédent, si le dossier `pipeline/` (SQL, Lua, style, rendu) ou la commune ou les zooms ont changé depuis, ou si « complet » est coché au lancement manuel.

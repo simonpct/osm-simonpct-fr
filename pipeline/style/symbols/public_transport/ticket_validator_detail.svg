@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Valideur Stan (amenity=ticket_validator), vue de face détaillée : écran, cible sans contact, fente jaune. Dessin d'après une photo (Nancy). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20" version="1.1">
+  <!-- boîtier inox -->
+  <rect x="3.2" y="1.5" width="13.6" height="17" rx="2" fill="#9ea4a6" stroke="#5c6163" stroke-width="0.9"/>
+  <!-- face turquoise -->
+  <rect x="4.8" y="3" width="10.4" height="11" rx="1" fill="#00afcb" stroke="#007f94" stroke-width="0.5"/>
+  <!-- petit écran -->
+  <rect x="6" y="4" width="8" height="2.8" rx="0.4" fill="#26302a"/>
+  <rect x="6.6" y="4.8" width="6.8" height="0.5" fill="#7bd36b"/>
+  <!-- cible sans contact -->
+  <circle cx="10" cy="10.2" r="2.7" fill="#0b6f80"/>
+  <circle cx="10" cy="10.2" r="1.8" fill="none" stroke="#bfeaf2" stroke-width="0.4"/>
+  <circle cx="10" cy="10.2" r="0.9" fill="none" stroke="#bfeaf2" stroke-width="0.4"/>
+  <!-- fente jaune -->
+  <rect x="6.6" y="15.4" width="6.8" height="2" rx="1" fill="#ffd400" stroke="#9a7f00" stroke-width="0.5"/>
+</svg>

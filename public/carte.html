@@ -4,16 +4,29 @@
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css">
 <style>html,body,#map{height:100%;margin:0}#map{background:#ededed}
 #ortho{position:absolute;top:10px;left:10px;z-index:1;padding:8px 12px;background:#fff;border-radius:4px;box-shadow:0 0 0 2px rgba(0,0,0,.1);font:13px system-ui,sans-serif}
-#ortho label{display:block;margin-bottom:4px}#ortho input{display:block;width:180px;margin:0}</style></head><body><div id="map"></div>
-<div id="ortho"><label for="opacite">Orthophoto 2026 : <output id="valeur">0 %</output></label><input id="opacite" type="range" min="0" max="100" value="0" autocomplete="off"></div>
+#ortho label{display:block;margin-bottom:4px}#ortho input[type=range]{display:block;width:180px;margin:0}
+#ortho fieldset{border:0;border-top:1px solid #ddd;margin:8px 0 0;padding:6px 0 0}#ortho fieldset label{margin:2px 0}
+#maj{margin-top:8px;font-size:11px;color:#666}</style></head><body><div id="map"></div>
+<div id="ortho"><label for="opacite">Orthophoto 2026 : <output id="valeur">0 %</output></label><input id="opacite" type="range" min="0" max="100" value="0" autocomplete="off">
+<fieldset>
+<label><input type="checkbox" data-calques="arrets gare" checked> Arrêts et gare</label>
+<label><input type="checkbox" data-calques="lignes"> Lignes de transport</label>
+<label><input type="checkbox" data-calques="poi" checked> Commerces et services</label>
+<label><input type="checkbox" data-calques="entrees" checked> Entrées des bâtiments</label>
+</fieldset>
+<div id="maj" hidden></div></div>
 <script src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
 <script type="module">
 import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
+import {ajouterCalques} from './calques.js';
 
 // Nancy : une archive PMTiles unique (zooms 15 à 20), régénérée chaque semaine par GitHub Actions
 // et lue par requêtes partielles. Au-delà, les tuiles du zoom 20 sont agrandies.
 // Avec des tuiles de 256 px, le zoom N de MapLibre affiche les tuiles du zoom N + 1.
 const NANCY_PMTILES = 'https://tuiles.osm.simonpct.fr/nancy.pmtiles';
+const CALQUES_PMTILES = 'https://tuiles.osm.simonpct.fr/nancy-calques.pmtiles';
+// Date des données OSM du dernier rendu publié (écrite par scripts/nancy.sh).
+const MAJ_JSON = 'https://tuiles.osm.simonpct.fr/nancy-maj.json';
 const ORTHO_WMS = 'https://www.datagrandest.fr/geoserver/grand-nancy/wms?service=WMS&version=1.1.1&request=GetMap'
   + '&layers=GrandNancy_2026_RVB_cog&styles=&srs=EPSG:3857&bbox={bbox-epsg-3857}&width=512&height=512'
   + '&format=image/vnd.jpeg-png&transparent=true';
@@ -56,5 +69,18 @@ function reglerOrtho() {
   map.setLayoutProperty('ortho', 'visibility', v ? 'visible' : 'none');
   map.setPaintProperty('ortho', 'raster-opacity', v / 100);
 }
-map.once('load', () => { curseur.addEventListener('input', reglerOrtho); reglerOrtho(); });
+map.once('load', () => {
+  curseur.addEventListener('input', reglerOrtho);
+  reglerOrtho();
+  ajouterCalques(maplibregl, map, CALQUES_PMTILES);
+});
+
+// Fichier absent ou illisible : la ligne reste masquée.
+fetch(MAJ_JSON, {cache: 'no-cache'}).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(({osm}) => {
+  const date = new Date(osm);
+  if (isNaN(date)) return;
+  const ligne = document.getElementById('maj');
+  ligne.textContent = 'Dernière mise à jour : ' + date.toLocaleDateString('fr-FR', {day: 'numeric', month: 'long', year: 'numeric'});
+  ligne.hidden = false;
+}).catch(() => {});
 </script></body></html>

@@ -131,8 +131,11 @@ phase_etat() {
 }
 phase_sql() {
   demarrer_postgres; emprise
+  log "stationnement sur rue (tags OSM, pour les voitures garées)"
+  python3 "$ROOT/scripts/stationnement.py" "$WORK/source.osm.pbf" --bbox "$BBOX" --travail "$WORK/stationnement"
   log "import et préparation SQL"
   bash "$ROOT/pipeline/run.sh" --setup-db --data "$WORK/source.osm.pbf" --bbox "$BBOX" --refresh --skip-render
+  python3 "$ROOT/scripts/calques.py" "$WORK/nancy-calques.pmtiles"   # POI, arrêts, entrées : affichés par la page
 }
 phase_diff() {
   demarrer_postgres; emprise
@@ -186,12 +189,18 @@ phase_envoi() {
   r2_pret || { log "pas de clés R2 : fichier laissé dans $WORK/nancy.pmtiles, état non enregistré"; return 0; }
   demarrer_postgres; emprise
   local mode n; mode=$(cat "$WORK/mode" 2>/dev/null || echo complet); n=$(cat "$WORK/n_changees" 2>/dev/null || echo 0)
+  # les calques changent indépendamment des tuiles : envoyés à chaque fois
+  rclone copyto "$WORK/nancy-calques.pmtiles" "r2:$R2_BUCKET/nancy-calques.pmtiles" --s3-no-check-bucket
   if [ "$mode" = complet ] || [ "$n" -gt 0 ]; then
     log "envoi vers r2:$R2_BUCKET/$R2_OBJECT"
     rclone copyto "$WORK/nancy.pmtiles" "r2:$R2_BUCKET/$R2_OBJECT" --s3-no-check-bucket --s3-upload-concurrency 4
   else
     log "aucune tuile changée : nancy.pmtiles reste tel quel dans R2"
   fi
+  # date affichée par la page : celle des données OSM, même si aucune tuile n'a changé
+  local maj; maj=$(cat "$WORK/osm_timestamp" 2>/dev/null || true)
+  printf '{"osm":"%s"}\n' "${maj:-$(date -u +%FT%TZ)}" > "$WORK/nancy-maj.json"
+  rclone copyto "$WORK/nancy-maj.json" "r2:$R2_BUCKET/nancy-maj.json" --s3-no-check-bucket
   # nouvel état : seulement une fois les tuiles en ligne (le fichier de réglages en dernier)
   render_diff promote --area "$AREA"
   pg_dump -U postgres -h localhost -p 5433 -d strassenraumkarte -n srk_update -T srk_update.diff_rows --no-owner | gzip -6 > "$WORK/etat.sql.gz"

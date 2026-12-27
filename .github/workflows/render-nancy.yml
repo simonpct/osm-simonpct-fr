@@ -76,6 +76,8 @@ jobs:
         if: always()
         with:
           name: nancy-pmtiles
-          path: ${{ runner.temp }}/work/nancy.pmtiles
+          path: |
+            ${{ runner.temp }}/work/nancy.pmtiles
+            ${{ runner.temp }}/work/nancy-calques.pmtiles
           retention-days: 3
           if-no-files-found: ignore
