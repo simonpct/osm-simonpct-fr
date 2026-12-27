@@ -57,26 +57,34 @@ WHERE w.road_marking = 'text'
   AND ST_Length(w.geom) > 0;
 
 -- 2) placement automatique sur les voies de bus restantes
-WITH bus AS (
+-- Tables temporaires indexées : en CTE, la recherche des voies déjà marquées comparait
+-- chaque voie de bus à toutes les autres et à tous les marquages (13 s au lieu de moins d'une).
+DROP TABLE IF EXISTS _bus, _bus_mapped;
+CREATE TEMP TABLE _bus AS
     SELECT row_number() OVER () AS lane_id, l.*, ST_Length(l.geom) AS len
     FROM lanes_clipped AS l
-    WHERE l.type = 'bus' AND GeometryType(l.geom) = 'LINESTRING'
-), mapped AS (
-    -- marquages cartographiés dans OSM : la rue est alors décrite à la main
+    WHERE l.type = 'bus' AND GeometryType(l.geom) = 'LINESTRING';
+CREATE INDEX ON _bus (osm_id);
+-- marquages cartographiés dans OSM : la rue est alors décrite à la main
+CREATE TEMP TABLE _bus_mapped AS
     SELECT geom FROM road_marking_way WHERE source LIKE 'osm_feature%'
     UNION ALL
     SELECT geom FROM road_marking_polygon WHERE source LIKE 'osm_feature%'
     UNION ALL
-    SELECT geom FROM road_marking_node WHERE source LIKE 'osm_feature%' AND road_marking IN ('arrow', 'symbol')
-), free_lanes AS (
-    SELECT b.* FROM bus AS b
+    SELECT geom FROM road_marking_node WHERE source LIKE 'osm_feature%' AND road_marking IN ('arrow', 'symbol');
+CREATE INDEX ON _bus_mapped USING GIST (geom);
+ANALYZE _bus;
+ANALYZE _bus_mapped;
+
+WITH free_lanes AS (
+    SELECT b.* FROM _bus AS b
     WHERE NOT EXISTS (
-        SELECT 1 FROM bus AS s
-        JOIN mapped AS m ON ST_DWithin(s.geom, m.geom, metres(1.5))
+        SELECT 1 FROM _bus AS s
+        JOIN _bus_mapped AS m ON ST_DWithin(s.geom, m.geom, metres(1.5))
         WHERE s.osm_id = b.osm_id
     )
     AND NOT EXISTS (
-        SELECT 1 FROM bus AS s
+        SELECT 1 FROM _bus AS s
         JOIN road_marking_text AS t
           ON t.source = 'osm' AND upper(t.inscription) = 'BUS' AND ST_DWithin(s.geom, t.geom, metres(2))
         WHERE s.osm_id = b.osm_id AND s.lane_index = b.lane_index

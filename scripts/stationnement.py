@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import types
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -77,7 +78,17 @@ def telecharger(dossier):
         cible = dossier / nom
         if not cible.exists():
             cible.parent.mkdir(parents=True, exist_ok=True)
-            urllib.request.urlretrieve(SOURCE + nom, cible)
+            for essai in range(1, 6):   # raw.githubusercontent.com répond parfois 503
+                try:
+                    partiel = cible.with_name(cible.name + ".part")   # jamais de fichier tronqué
+                    urllib.request.urlretrieve(SOURCE + nom, partiel)
+                    partiel.replace(cible)
+                    break
+                except OSError as erreur:
+                    if essai == 5:
+                        raise
+                    print(f"stationnement : {nom} : {erreur}, nouvel essai dans {essai * 15} s")
+                    time.sleep(essai * 15)
 
 
 def lancer(script):

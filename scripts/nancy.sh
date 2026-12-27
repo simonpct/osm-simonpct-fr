@@ -37,6 +37,8 @@ demarrer_postgres() {   # PostgreSQL local au conteneur, port 5433 (run.sh et le
     local conf; conf=$(dirname "$(ls /etc/postgresql/*/main/postgresql.conf)")
     sed -i 's/^port = .*/port = 5433/' "$conf/postgresql.conf"
     printf 'local all all trust\nhost all all 127.0.0.1/32 trust\nhost all all ::1/128 trust\n' > "$conf/pg_hba.conf"
+    # base jetable, reconstruite à chaque rendu : pas de synchronisation disque, plus de cache
+    printf 'fsync = off\nsynchronous_commit = off\nshared_buffers = 1GB\nmax_wal_size = 4GB\n' >> "$conf/postgresql.conf"
     pg_ctlcluster "$(basename "$(dirname "$conf")")" main start
     until pg_isready -q -h localhost -p 5433; do sleep 1; done
   fi
@@ -131,10 +133,19 @@ phase_etat() {
 }
 phase_sql() {
   demarrer_postgres; emprise
-  log "stationnement sur rue (tags OSM, pour les voitures garées)"
-  python3 "$ROOT/scripts/stationnement.py" "$WORK/source.osm.pbf" --bbox "$BBOX" --travail "$WORK/stationnement"
+  # stationnement et SQL en même temps (un cœur chacun) : le SQL n'a besoin des lignes qu'à l'import
+  # du stationnement, où data_preparation.sh attend le témoin PARKING_ATTENTE (code de retour)
+  local temoin="$WORK/stationnement.fini" journal="$WORK/stationnement.log" pid
+  rm -f "$temoin"
+  log "stationnement sur rue (tags OSM, pour les voitures garées), en parallèle"
+  ( rc=0; python3 "$ROOT/scripts/stationnement.py" "$WORK/source.osm.pbf" --bbox "$BBOX" --travail "$WORK/stationnement" \
+      > "$journal" 2>&1 || rc=$?; echo "$rc" > "$temoin" ) &
+  pid=$!
   log "import et préparation SQL"
-  bash "$ROOT/pipeline/run.sh" --setup-db --data "$WORK/source.osm.pbf" --bbox "$BBOX" --refresh --skip-render
+  PARKING_ATTENTE="$temoin" bash "$ROOT/pipeline/run.sh" --setup-db --data "$WORK/source.osm.pbf" --bbox "$BBOX" --refresh --skip-render \
+    || { cat "$journal"; exit 1; }
+  wait "$pid"
+  cat "$journal"
   python3 "$ROOT/scripts/calques.py" "$WORK/nancy-calques.pmtiles"   # POI, arrêts, entrées : affichés par la page
 }
 phase_diff() {

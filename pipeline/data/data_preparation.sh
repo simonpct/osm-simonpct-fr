@@ -536,6 +536,11 @@ else
 
   # + | 02:40 | Dependency: highway_area from highway_area_merge.sql;
   #            parking/street_parking.gpkg (TILDA) or parking/street_parking_lines.geojson
+  # Nancy : les lignes de stationnement sont calculées en parallèle (scripts/nancy.sh)
+  if [ -n "${PARKING_ATTENTE:-}" ]; then
+    while [ ! -f "$PARKING_ATTENTE" ]; do sleep 1; done
+    [ "$(cat "$PARKING_ATTENTE")" = 0 ] || { echo "$(date +'%Y-%m-%d %H:%M:%S')  [ERROR] calcul du stationnement en échec" >&2; exit 1; }
+  fi
   PARKING_FILE=""
   if [ -f "$DIR/parking/street_parking.gpkg" ]; then
     PARKING_FILE="$DIR/parking/street_parking.gpkg"
