@@ -1,0 +1,30 @@
+# Generated artefacts
+data/osm/*.osm.pbf
+data/osm/*.pbf
+data/parking/**
+!data/parking/.gitkeep
+render/tiles/**
+!render/tiles/.gitkeep
+render/exports/*
+!render/exports/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# QGIS backups
+*.qgz.bak*
+style/*.qgz.bak*
+*.bak
+
+# Credentials
+.pgpass
+data/.env
+
+# Update pipeline (update/): credentials, state and tiles waiting for upload
+update/.env
+update/state/
+render/update_tiles/**
