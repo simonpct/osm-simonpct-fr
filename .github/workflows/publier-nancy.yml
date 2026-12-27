@@ -14,6 +14,10 @@ on:
         description: "Numéro du run « rendu de Nancy » (vide : le dernier réussi)"
         type: string
         default: ""
+      artefact:
+        description: "Nom de l'artefact (nancy-pmtiles-essai pour un rendu hors de main)"
+        type: string
+        default: nancy-pmtiles
 permissions:
   contents: read
   actions: read
@@ -37,6 +41,7 @@ jobs:
       - name: Récupérer l'artefact
         env:
           GH_TOKEN: ${{ github.token }}
+          ARTEFACT: ${{ inputs.artefact || 'nancy-pmtiles' }}
         run: |
           id="${{ inputs.run_id || github.event.workflow_run.id }}"
           if [ -z "$id" ]; then
@@ -44,7 +49,7 @@ jobs:
           fi
           [ -n "$id" ] || { echo "aucun rendu réussi trouvé"; exit 1; }
           echo "run $id"
-          gh run download "$id" -R "$GITHUB_REPOSITORY" -n nancy-pmtiles -D artefact
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n "$ARTEFACT" -D artefact
           ls -l artefact
       - name: Envoyer dans R2 et vérifier la taille
         run: |
