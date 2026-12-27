@@ -10,6 +10,7 @@ Usage : stationnement.py EXTRAIT.osm.pbf --bbox ouest,sud,est,nord [--out fichie
 """
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -71,6 +72,69 @@ def vers_geojson(osm, sortie):
         e.clear()
     sortie.write_text(json.dumps({"type": "FeatureCollection", "features": entites}))
     return len(entites)
+
+
+def reculer_bord_de_zone(entites, objets):
+    """Met au fond de la place (côté trottoir) les lignes tirées des zones amenity=parking.
+
+    street_parking.py garde les côtés du polygone orientés comme la rue : selon le sens de
+    tracé du polygone, c'est le bord côté trottoir ou le bord côté chaussée. Le SQL d'amont
+    suppose le premier et décale les voitures vers la chaussée ; avec le second, elles
+    roulent donc au milieu de la rue. Ces lignes-là sont translatées sur le bord opposé.
+    """
+    from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsGeometry,
+                           QgsPointXY, QgsProject)
+    vers_m = QgsCoordinateTransform(QgsCoordinateReferenceSystem("EPSG:4326"),
+                                    QgsCoordinateReferenceSystem(CRS_METRIQUE), QgsProject.instance())
+
+    def geometrie(points):
+        g = QgsGeometry.fromPolylineXY([QgsPointXY(*p[:2]) for p in points])
+        g.transform(vers_m)
+        return g
+
+    zones, rues = {}, []
+    for o in objets:
+        tags, geom = o["properties"], o["geometry"]
+        if geom["type"] == "Polygon" and tags.get("amenity") == "parking":
+            zones[tags["id"]] = geometrie(geom["coordinates"][0])
+        elif geom["type"] == "LineString" and "highway" in tags:
+            rues.append(geometrie(geom["coordinates"]))
+
+    reculees = 0
+    for f in entites:
+        props = f["properties"]
+        zone = zones.get(props.get("osm_id"))
+        # on_kerb, half_on_kerb, shoulder : l'amont les place autrement, rien à changer
+        if props.get("parking") not in ("street_side", "lane") or props.get("parking_source") != "separate_area" \
+                or zone is None or f["geometry"]["type"] != "LineString":
+            continue
+        points = f["geometry"]["coordinates"]
+        (x1, y1), (x2, y2) = points[0][:2], points[-1][:2]
+        longueur = math.hypot(x2 - x1, y2 - y1)
+        if not longueur:
+            continue
+        nx, ny = (y1 - y2) / longueur, (x2 - x1) / longueur   # normale à la ligne
+        milieu = QgsGeometry.fromPolylineXY([QgsPointXY(*p[:2]) for p in points]).interpolate(longueur / 2).asPoint()
+        anneau = QgsGeometry.fromPolygonXY([zone.asPolyline()])
+        centre = anneau.centroid().asPoint()
+        profondeur = (centre.x() - milieu.x()) * nx + (centre.y() - milieu.y()) * ny   # ligne -> axe de la zone
+        # la rue : la plus proche de la zone parmi celles qui sont parallèles à la ligne
+        proches = sorted(rues, key=lambda r: r.distance(anneau.centroid()))
+        for rue in proches:
+            _, _, apres, _ = rue.closestSegmentWithContext(centre)
+            a, b = rue.vertexAt(apres - 1), rue.vertexAt(apres)
+            troncon = math.hypot(b.x() - a.x(), b.y() - a.y())
+            if troncon and abs((b.x() - a.x()) * nx + (b.y() - a.y()) * ny) / troncon < 0.5:   # < 30°
+                break
+        else:
+            continue
+        au_milieu = QgsGeometry.fromPointXY(milieu)
+        au_centre = anneau.centroid()
+        if rue.distance(au_milieu) < rue.distance(au_centre):   # ligne sur le bord côté chaussée
+            dx, dy = 2 * profondeur * nx, 2 * profondeur * ny
+            f["geometry"]["coordinates"] = [[p[0] + dx, p[1] + dy] for p in points]
+            reculees += 1
+    return reculees
 
 
 def telecharger(dossier):
@@ -146,11 +210,14 @@ def main():
     lancer(d / "street_parking.py")
 
     lignes = d / "data/output/street_parking_lines.geojson"
-    entites = json.loads(lignes.read_text())["features"]
+    collection = json.loads(lignes.read_text())
+    entites = collection["features"]
     if not entites:
         sys.exit("stationnement : aucune ligne produite")
+    n = reculer_bord_de_zone(entites, json.loads((d / "data/input.geojson").read_text())["features"])
+    print(f"stationnement : {n} lignes de zones remises côté trottoir")
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(lignes, a.out)
+    a.out.write_text(json.dumps(collection))
     places = sum(float(f["properties"].get("capacity") or 0) for f in entites)
     print(f"stationnement : {len(entites)} lignes, {places:.0f} places -> {a.out}")
     sys.stdout.flush()
