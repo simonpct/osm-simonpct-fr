@@ -229,6 +229,10 @@
 -- rendered size (m) of the footway symbol point placed in the cutout tunnel
 \set buffer_marking_footway_symbol_length 1.05
 \set buffer_marking_footway_symbol_width 0.65
+-- clearance (m) between buffer marking polygons and zebra/ladder stripe bars (§17)
+\set buffer_marking_zebra_clearance 0.25
+-- bars whose area after the §17 clip is below this share of their original area are dropped
+\set buffer_marking_zebra_min_area_ratio 0.5
 
 
 -- =============================================================================
@@ -511,6 +515,18 @@
 -- leaf_type probabilities when forest leaf_type is mixed / unknown
 \set tree_forest_mixed_needleleaved_frac 0.33
 \set tree_forest_unknown_needleleaved_frac 0.1
+
+-- tree_row.sql — trees along natural=tree_row lines
+-- Target distance between trees (m); the real distance is length / round(length / this)
+\set tree_row_spacing_m 8
+-- Random shift of every tree along the line (fraction of the spacing, +- this value)
+\set tree_row_spacing_jitter_frac 0.25
+-- Random offset of every tree in x and y (m, radius of the disc around the line point)
+\set tree_row_offset_m 0.8
+-- Crown diameter range (m); capped at crown_spacing_factor * local spacing
+\set tree_row_crown_min_m 4.5
+\set tree_row_crown_max_m 9.0
+\set tree_row_crown_spacing_factor 1.15
 
 
 -- =============================================================================

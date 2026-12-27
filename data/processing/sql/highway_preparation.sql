@@ -10,6 +10,7 @@ BEGIN;
 -- Crossing tags on path ways (osm_import.lua); preserve through highway rebuild
 ALTER TABLE highway ADD COLUMN IF NOT EXISTS crossing text;
 ALTER TABLE highway ADD COLUMN IF NOT EXISTS "crossing:markings" text;
+ALTER TABLE highway ADD COLUMN IF NOT EXISTS "crossing:signals" text;
 ALTER TABLE highway ADD COLUMN IF NOT EXISTS crossing_ref text;
 ALTER TABLE highway ADD COLUMN IF NOT EXISTS width_mapped real;
 ALTER TABLE highway ADD COLUMN IF NOT EXISTS "width:effective" real;
@@ -49,6 +50,7 @@ SELECT
     informal,
     crossing,
     "crossing:markings",
+    "crossing:signals",
     crossing_ref,
     hierarchy,
     layer,
@@ -82,6 +84,10 @@ SELECT DISTINCT
     osm_id,
     pt
 FROM _vertices;
+
+-- Index for the correlated EXISTS lookup below (without it the check is
+-- a full scan of _endpoints per support point: quadratic on large extents)
+CREATE INDEX _endpoints_line_id_idx ON _endpoints (line_id);
 
 ANALYZE _endpoints;
 ANALYZE _line_points;
@@ -189,6 +195,7 @@ SELECT
     r.informal,
     r.crossing,
     r."crossing:markings",
+    r."crossing:signals",
     r.crossing_ref,
     r.hierarchy,
     r.layer,
@@ -228,6 +235,7 @@ SELECT
     r.informal,
     r.crossing,
     r."crossing:markings",
+    r."crossing:signals",
     r.crossing_ref,
     r.hierarchy,
     r.layer,
@@ -274,6 +282,7 @@ SELECT
     informal,
     crossing,
     "crossing:markings",
+    "crossing:signals",
     crossing_ref,
     hierarchy,
     layer,
@@ -309,6 +318,7 @@ FROM (
         informal,
         crossing,
         "crossing:markings",
+        "crossing:signals",
         crossing_ref,
         hierarchy,
         layer,
@@ -347,6 +357,7 @@ FROM (
         h.informal,
         h.crossing,
         h."crossing:markings",
+        h."crossing:signals",
         h.crossing_ref,
         h.hierarchy,
         h.layer,
@@ -546,6 +557,7 @@ SELECT
     s.informal,
     s.crossing,
     s."crossing:markings",
+    s."crossing:signals",
     s.crossing_ref,
     s.hierarchy,
     s.layer,

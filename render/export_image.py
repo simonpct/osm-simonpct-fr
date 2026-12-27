@@ -221,7 +221,8 @@ def _init_worker(cfg: dict) -> None:
     _, bg = xyz_tiles.parse_background_color(cfg["background"])
     west, south, east, north = cfg["bbox_wgs84"]
     ctx = xyz_tiles.init_render_context(
-        cfg["project"], west, south, east, north, cfg["dpi"], bg, log_info=cfg["log_info"]
+        cfg["project"], west, south, east, north, cfg["dpi"], bg, log_info=cfg["log_info"],
+        clip=None if cfg.get("no_clip") else "auto",
     )
     project = xyz_tiles.QgsProject.instance()
     xyz_tiles.QgsExpressionContextUtils.setProjectVariable(
@@ -249,12 +250,12 @@ def _render_chunk(chunk: tuple[int, int, int, int]) -> tuple[tuple, bytes, int, 
     rw, rh = cw + 2 * margin, ch + 2 * margin
     extent = xt.QgsRectangle(left, top - rh * res, left + rw * res, top)
     size = QSize(rw, rh)
-    image = QImage(size, QImage.Format_ARGB32_Premultiplied)
+    image = QImage(size, QImage.Format.Format_ARGB32_Premultiplied)
     if image.isNull():
         raise RuntimeError(f"cannot allocate {rw}×{rh} px render buffer (try a smaller --chunk)")
     image.fill(ctx.background)
     painter = QPainter(image)
-    painter.setRenderHint(QPainter.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     transparent = QColor(0, 0, 0, 0)
     try:
         passes = xt.render_passes(ctx.layers, cfg["layer_group"], True)
@@ -269,13 +270,10 @@ def _render_chunk(chunk: tuple[int, int, int, int]) -> tuple[tuple, bytes, int, 
                 draw_labels=pass_labels,
                 labels_only=labels_only,
             )
-            job = xt.QgsMapRendererCustomPainterJob(settings, painter)
-            job.start()
-            job.waitForFinished()
-            del job
+            xt.run_render_pass(settings, painter)
     finally:
         painter.end()
-    part = image.copy(margin, margin, cw, ch).convertToFormat(QImage.Format_RGB888)
+    part = image.copy(margin, margin, cw, ch).convertToFormat(QImage.Format.Format_RGB888)
     ptr = part.constBits()
     ptr.setsize(part.sizeInBytes())
     return chunk, bytes(ptr), part.bytesPerLine(), _w.pop("info", None)
@@ -322,6 +320,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--name", default="", help="File name without suffix (default: export-<time>-<W>x<H>)")
     ap.add_argument("--project", type=Path, default=DEFAULT_PROJECT)
     ap.add_argument("--background", default="#ededed")
+    ap.add_argument(
+        "--no-clip", action="store_true",
+        help="Ignore the boundary clip stored in the DB (no fade outside the boundary)",
+    )
     ap.add_argument("--jobs", default="dynamic", help="Parallel render processes: N or dynamic (default)")
     ap.add_argument("--chunk", type=int, default=4096, help="Part size in pixels (default 4096)")
     ap.add_argument("--layer-group", type=int, default=20, help="Layers per QGIS render pass (as xyz_tiles.py)")
@@ -406,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         "margin": margin,
         "layer_group": args.layer_group,
         "log_info": jobs == 1,
+        "no_clip": args.no_clip,
     }
 
     from PIL import Image  # noqa: PLC0415
