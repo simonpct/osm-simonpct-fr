@@ -1,5 +1,5 @@
 name: rendu de Nancy
-# Rendu des tuiles de la métropole du Grand Nancy (ou de Nancy seule), zooms 15 à 20, avec les données de l'Overpass
+# Rendu des tuiles de la métropole du Grand Nancy (ou de Nancy seule), zooms 11 à 20, avec les données de l'Overpass
 # overpass.osm.simonpct.fr (repli sur Geofabrik s'il ne répond pas), avec les phases de scripts/nancy.sh
 # dans l'image docker/Dockerfile. Trois jobs :
 #   preparer   données, état, SQL, comparaison, puis copie de la base

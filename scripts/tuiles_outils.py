@@ -62,7 +62,7 @@ def restreindre(dossier: str, liste: str) -> None:
 
 
 # Coût relatif d'une tuile par zoom (z20 = 1), repris de ZOOM_COST_WEIGHTS de render/xyz_tiles.py
-POIDS = {15: 9.7, 16: 14.8, 17: 3.8, 18: 1.34, 19: 1.10, 20: 1.0}
+POIDS = {11: 85.0, 12: 95.0, 13: 51.0, 14: 27.0, 15: 9.7, 16: 14.8, 17: 3.8, 18: 1.34, 19: 1.10, 20: 1.0}
 
 
 def repartir(liste: str, part: int, parts: int, sortie: str) -> None:

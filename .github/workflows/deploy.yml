@@ -4,7 +4,7 @@ name: mise en ligne du site
 on:
   push:
     branches: [main]
-    paths: [public/**, wrangler.jsonc, .github/workflows/deploy.yml]
+    paths: [public/**, src/**, wrangler.jsonc, .github/workflows/deploy.yml]
   workflow_dispatch:
 permissions:
   contents: read

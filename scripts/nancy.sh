@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rendu de la métropole du Grand Nancy (ou de Nancy seule), zooms 15 à 20, à partir de données OSM du jour.
+# Rendu de la métropole du Grand Nancy (ou de Nancy seule), zooms 11 à 20, à partir de données OSM du jour.
 # La carte est découpée au contour de la zone, avec un bord net identique à tous les zooms.
 # Tourne dans l'image docker/Dockerfile (PostGIS, QGIS, osm2pgsql, pmtiles, rclone) avec :
 #   /repo = ce dépôt, /work = dossier de travail persistant (extrait Geofabrik, tuiles, PMTiles).
@@ -30,7 +30,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${WORK:-/work}
 ZONE=${ZONE:-metropole}
 case "$ZONE" in metropole) code_zone=245400676;; nancy) code_zone=54395;; *) echo "zone inconnue : $ZONE" >&2; exit 2;; esac
-COMMUNE=${COMMUNE:-$code_zone} ZMIN=${ZMIN:-15} ZMAX=${ZMAX:-20} JOBS=${JOBS:-1}
+COMMUNE=${COMMUNE:-$code_zone} ZMIN=${ZMIN:-11} ZMAX=${ZMAX:-20} JOBS=${JOBS:-1}
 PART=${PART:-1/1} RUNNERS=${RUNNERS:-8}
 SOURCE=${SOURCE:-overpass}
 OVERPASS_URLS=${OVERPASS_URLS:-https://overpass.osm.simonpct.fr/api/interpreter https://overpass-api.de/api/interpreter}
@@ -155,7 +155,8 @@ phase_sql() {
       > "$journal" 2>&1 || rc=$?; echo "$rc" > "$temoin" ) &
   pid=$!
   log "import et préparation SQL"
-  CLIP_SQL="$WORK/decoupe.sql" PARKING_ATTENTE="$temoin" bash "$ROOT/pipeline/run.sh" --setup-db --data "$WORK/source.osm.pbf" --bbox "$BBOX" --refresh --skip-render \
+  local decoupe=""; [ ! -f "$WORK/decoupe.sql" ] || decoupe="$WORK/decoupe.sql"
+  CLIP_SQL="$decoupe" PARKING_ATTENTE="$temoin" bash "$ROOT/pipeline/run.sh" --setup-db --data "$WORK/source.osm.pbf" --bbox "$BBOX" --refresh --skip-render \
     || { cat "$journal"; exit 1; }
   wait "$pid"
   cat "$journal"

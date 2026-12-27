@@ -1,5 +1,6 @@
 .DS_Store
 .env
+.dev.vars
 *.pbf
 .wrangler/
 pipeline/data/osm/

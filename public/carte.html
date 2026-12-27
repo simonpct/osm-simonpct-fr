@@ -15,7 +15,23 @@
 #ortho input[type=checkbox]:checked{background:#1f2a44 radial-gradient(circle at 24px 10px,#fff 7px,transparent 8px)}
 #ortho .ortho{border-top:1px solid #e5e7ec;padding:10px 14px}
 #ortho .ortho label{display:block;margin-bottom:6px}#ortho input[type=range]{display:block;width:100%;margin:0;accent-color:#1f2a44}
-#maj{padding:0 14px 10px;font-size:11px;color:#666}</style></head><body><div id="map"></div>
+#maj{padding:0 14px 10px;font-size:11px;color:#666}
+#bouton-signaler{position:absolute;left:10px;bottom:10px;z-index:1;border:0;border-radius:8px;background:#1f2a44;color:#fff;padding:10px 14px;font:14px system-ui,sans-serif;box-shadow:0 2px 8px #0004;cursor:pointer}
+@media (max-width:600px){#bouton-signaler{bottom:52px}} /* au-dessus de l’attribution */
+#bouton-signaler:disabled{opacity:.6;cursor:wait}
+#signalement{width:min(520px,calc(100% - 32px));box-sizing:border-box;border:0;border-radius:12px;padding:16px;box-shadow:0 6px 24px #0006;font:14px system-ui,sans-serif;color:#1c1f26}
+#signalement::backdrop{background:#0006}
+#signalement h1{margin:0;font-size:17px}
+#signalement .captures{display:flex;gap:8px}#signalement figure{flex:1;min-width:0;margin:0;font-size:12px;color:#666}
+#signalement img{display:block;width:100%;max-height:30vh;object-fit:contain;background:#ededed}
+#signalement label{display:block;margin:10px 0 4px;font-weight:600}
+#signalement textarea{width:100%;box-sizing:border-box;font:inherit;resize:vertical}
+#signalement .public{font-size:12px;color:#666}
+#signalement .actions{display:flex;justify-content:flex-end;gap:8px}
+#signalement .actions button{border:1px solid #1f2a44;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer;background:#fff;color:#1f2a44}
+#signalement .actions button[type=submit]{background:#1f2a44;color:#fff}
+#signalement button[hidden],#signalement figure[hidden]{display:none}
+#signalement button:disabled{opacity:.6;cursor:wait}</style></head><body><div id="map"></div>
 <button id="bouton-calques" type="button" aria-controls="ortho" aria-expanded="true" aria-label="Calques" title="Calques">
 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8.5 12 14l10-5.5z"/><path d="m2 13 10 5.5L22 13"/></svg></button>
 <div id="ortho"><h1>Calques</h1>
@@ -31,8 +47,9 @@
 <script type="module">
 import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
 import {ajouterCalques} from './calques.js';
+import {ajouterSignalement} from './signalement.js';
 
-// Nancy : une archive PMTiles unique (zooms 15 à 20), régénérée chaque semaine par GitHub Actions
+// Métropole du Grand Nancy : une archive PMTiles unique (zooms 11 à 20), régénérée chaque semaine par GitHub Actions
 // et lue par requêtes partielles. Au-delà, les tuiles du zoom 20 sont agrandies.
 // Avec des tuiles de 256 px, le zoom N de MapLibre affiche les tuiles du zoom N + 1.
 const NANCY_PMTILES = 'https://tuiles.osm.simonpct.fr/nancy.pmtiles';
@@ -45,22 +62,24 @@ const ORTHO_WMS = 'https://www.datagrandest.fr/geoserver/grand-nancy/wms?service
 
 maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
 
-// Emprise de la zone rendue (ouest, sud, est, nord), lue dans l'en-tête de l'archive ; Nancy à défaut.
-const nancy = await new pmtiles.PMTiles(NANCY_PMTILES).getHeader()
-  .then(h => [h.minLon, h.minLat, h.maxLon, h.maxLat])
-  .catch(() => [6.134237, 48.666842, 6.212627, 48.709273]);
-const margeLon = (nancy[2] - nancy[0]) * 0.1, margeLat = (nancy[3] - nancy[1]) * 0.1;
+// Emprise et zoom minimal de la zone rendue, lus dans l'en-tête de l'archive (Nancy, zoom 15 à défaut).
+const entete = await new pmtiles.PMTiles(NANCY_PMTILES).getHeader().catch(() => null);
+const nancy = entete ? [entete.minLon, entete.minLat, entete.maxLon, entete.maxLat] // ouest, sud, est, nord
+  : [6.134237, 48.666842, 6.212627, 48.709273];
+const zoomMin = entete?.minZoom ?? 15;
+// Marge large : sur un écran allongé, la zone entière doit pouvoir tenir.
+const margeLon = (nancy[2] - nancy[0]) * 0.5, margeLat = (nancy[3] - nancy[1]) * 0.5;
 
 const map = new maplibregl.Map({
   container: 'map',
-  center: [6.1759, 48.6895], zoom: 17, minZoom: 14, maxZoom: 20,
+  center: [6.1759, 48.6895], zoom: 17, minZoom: zoomMin - 1, maxZoom: 20,
   maxBounds: [[nancy[0] - margeLon, nancy[1] - margeLat], [nancy[2] + margeLon, nancy[3] + margeLat]],
   dragRotate: false, pitchWithRotate: false, touchPitch: false,
   attributionControl: {compact: false},
   style: {
     version: 8,
     sources: {
-      nancy: {type: 'raster', url: 'pmtiles://' + NANCY_PMTILES, tileSize: 256, minzoom: 15, maxzoom: 20, bounds: nancy,
+      nancy: {type: 'raster', url: 'pmtiles://' + NANCY_PMTILES, tileSize: 256, minzoom: zoomMin, maxzoom: 20, bounds: nancy,
         attribution: '<a href="index.html">Mes projets</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · style <a href="https://github.com/osmberlin/strassenraumkarte">Straßenraumkarte</a>'},
       ortho: {type: 'raster', tiles: [ORTHO_WMS], tileSize: 512, maxzoom: 20,
         bounds: [6.06189, 48.597264, 6.305354, 48.748772],
@@ -97,6 +116,7 @@ map.once('load', () => {
   curseur.addEventListener('input', reglerOrtho);
   reglerOrtho();
   ajouterCalques(maplibregl, map, CALQUES_PMTILES);
+  ajouterSignalement(maplibregl, map, ORTHO_WMS);
 });
 
 // Fichier absent ou illisible : la ligne reste masquée.

@@ -1,6 +1,10 @@
 {
   "name": "osm-simonpct-fr",
   "compatibility_date": "2026-12-01",
+  "main": "src/worker.js",
   "assets": { "directory": "./public" },
+  // Signalements de rendu (src/worker.js) ; secret à poser une fois : wrangler secret put GITHUB_TOKEN
+  "r2_buckets": [{ "binding": "SIGNALEMENTS", "bucket_name": "osm-simonpct-fr-tuiles" }],
+  "ratelimits": [{ "name": "LIMITE", "namespace_id": "1001", "simple": { "limit": 3, "period": 60 } }],
   "routes": [{ "pattern": "osm.simonpct.fr", "custom_domain": true }]
 }

@@ -4,9 +4,20 @@ Site de présentation de projets OpenStreetMap (`public/`) et pipeline de rendu 
 
     python3 -m http.server 8765 -d public
 
+## Signaler un problème de rendu
+
+Sur la carte, « Signaler un problème » capture le rendu et l'orthophoto de la zone affichée et demande une description.
+Le Worker (`src/worker.js`) range les deux images dans R2 (`signalements/<id>/`) et ouvre une issue **publique** avec le
+libellé `signalement` : texte, emprise (ouest, sud, est, nord), liens OSM et JOSM, images.
+
+    gh issue list --label signalement --json number,title,body
+
+Il lui faut le secret `GITHUB_TOKEN` (jeton « fine-grained » limité à ce dépôt, droit « Issues : read and write »),
+à poser une fois, après le premier déploiement du Worker, avec `npx wrangler secret put GITHUB_TOKEN`. Au plus 3 envois par minute et par adresse IP.
+
 ## Tuiles de la métropole du Grand Nancy (rendu sur GitHub Actions)
 
-Les tuiles de la métropole du Grand Nancy (20 communes, zooms 15 à 20, environ 302 000 tuiles) sont rendues **chaque lundi**
+Les tuiles de la métropole du Grand Nancy (20 communes, zooms 11 à 20, environ 302 000 tuiles) sont rendues **chaque lundi**
 (03:17 UTC) par le workflow `.github/workflows/render-nancy.yml`, et à la demande : onglet Actions,
 « rendu de Nancy », « Run workflow » (choix de la zone, métropole ou Nancy seule, de la source de données, du nombre de machines et de processus de rendu, et de l'envoi dans R2).
 Le workflow a trois jobs : préparation (étapes 1 à 4, puis copie de la base), rendu réparti sur plusieurs machines
