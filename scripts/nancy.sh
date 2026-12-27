@@ -37,8 +37,10 @@ demarrer_postgres() {   # PostgreSQL local au conteneur, port 5433 (run.sh et le
     local conf; conf=$(dirname "$(ls /etc/postgresql/*/main/postgresql.conf)")
     sed -i 's/^port = .*/port = 5433/' "$conf/postgresql.conf"
     printf 'local all all trust\nhost all all 127.0.0.1/32 trust\nhost all all ::1/128 trust\n' > "$conf/pg_hba.conf"
-    # base jetable, reconstruite à chaque rendu : pas de synchronisation disque, plus de cache
-    printf 'fsync = off\nsynchronous_commit = off\nshared_buffers = 1GB\nmax_wal_size = 4GB\n' >> "$conf/postgresql.conf"
+    # phase sql seulement (le rendu garde les réglages par défaut) : base jetable, reconstruite
+    # à chaque rendu, donc pas de synchronisation disque, et plus de cache
+    [ -z "${PG_PREPARATION:-}" ] ||
+      printf 'fsync = off\nsynchronous_commit = off\nshared_buffers = 1GB\nmax_wal_size = 4GB\n' >> "$conf/postgresql.conf"
     pg_ctlcluster "$(basename "$(dirname "$conf")")" main start
     until pg_isready -q -h localhost -p 5433; do sleep 1; done
   fi
@@ -132,7 +134,7 @@ phase_etat() {
   log "état précédent chargé (données du $(python3 -c "import json;print(json.load(open('$WORK/etat.json')).get('osm_timestamp',''))")) : rendu incrémental"
 }
 phase_sql() {
-  demarrer_postgres; emprise
+  PG_PREPARATION=1 demarrer_postgres; emprise
   # stationnement et SQL en même temps (un cœur chacun) : le SQL n'a besoin des lignes qu'à l'import
   # du stationnement, où data_preparation.sh attend le témoin PARKING_ATTENTE (code de retour)
   local temoin="$WORK/stationnement.fini" journal="$WORK/stationnement.log" pid
