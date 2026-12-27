@@ -163,6 +163,11 @@ phase_sql() {
   log "voitures sur les places de stationnement cartographiées"
   ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
       -v ON_ERROR_STOP=1 -f "$ROOT/scripts/sql/voitures_parkings.sql" )
+  log "bancs et voies arc-en-ciel (colour=rainbow)"
+  local bancs
+  bancs=$(osmium tags-filter -R "$WORK/source.osm.pbf" n/colour=rainbow -f opl | sed -n 's/^n\([0-9]*\) .*/\1/p' | paste -sd, -)
+  ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
+      -v ON_ERROR_STOP=1 -v bancs="{$bancs}" -f "$ROOT/scripts/sql/arc_en_ciel.sql" )
   python3 "$ROOT/scripts/calques.py" "$WORK/nancy-calques.pmtiles"   # POI, arrêts, entrées : affichés par la page
 }
 phase_diff() {

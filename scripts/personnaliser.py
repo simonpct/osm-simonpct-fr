@@ -81,6 +81,23 @@ def mobilier(project, s):
             base.parent().appendChild(nouvelle)
 
 
+def bancs_arc_en_ciel(project):
+    """Bancs colour=rainbow (sous-classe posée par scripts/sql/arc_en_ciel.sql) : même symbole en plus grand, lattes colorées."""
+    dossier = os.path.dirname(SYMBOLES).replace("'", "''")
+    for c in couches(project, "feature_node (middleground)"):
+        symbole = regle(c, "bench").symbol().clone()
+        for calque in symbole.symbolLayers():
+            nom = calque.dataDefinedProperties().property(QgsSymbolLayer.Property.Name).expressionString()
+            calque.setDataDefinedProperty(QgsSymbolLayer.Property.Name, QgsProperty.fromExpression(
+                f"""if("subclass" ~ 'rainbow', '{dossier}/banc_arc_en_ciel'
+                 || if("subclass" ~ 'backrest_no', '_sans_dossier', '') || '.svg', {nom})"""))
+            # une fois et demie plus grand : à la taille normale, les six rayures ne se distinguent pas
+            taille = calque.dataDefinedProperties().property(QgsSymbolLayer.Property.Size).expressionString()
+            calque.setDataDefinedProperty(QgsSymbolLayer.Property.Size, QgsProperty.fromExpression(
+                f"""if("subclass" ~ 'rainbow', 1.5, 1) * ({taille})"""))
+        regle(c, "bench").setSymbol(symbole)
+
+
 def revetements_et_quais(project, s):
     for libelle in ("cycleway", "footway", "road", "road_calmed", "service", "sidewalk", "track"):
         symbole_de_regle(project, "highway_area colour", libelle, s[f"sol_{libelle}"])
@@ -139,6 +156,7 @@ def main(entree, sortie):
         sys.exit(f"ERREUR : lecture de {entree} impossible")
     symboles = charger_symboles()
     mobilier(project, symboles)
+    bancs_arc_en_ciel(project)
     revetements_et_quais(project, symboles)
     retraits(project)
     inscriptions_au_sol(project)
