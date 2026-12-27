@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Distributeur automatique de titres Stan (amenity=vending_machine, vending=public_transport_tickets) : armoire sombre, façade turquoise. Dessin d'après une photo (Nancy). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20" version="1.1">
+  <!-- armoire -->
+  <rect x="3" y="0.8" width="14" height="18.4" rx="1.2" fill="#3a3f3c" stroke="#222523" stroke-width="0.7"/>
+  <!-- façade turquoise -->
+  <path d="M4.6 2.6 Q4.6 1.8 5.6 1.8 L11.8 1.8 Q13.4 1.8 13.4 3.4 L13.4 14.6 Q13.4 16.6 11.4 16.6 L5.6 16.6 Q4.6 16.6 4.6 15.6 Z" fill="#00afcb" stroke="#007f94" stroke-width="0.4"/>
+  <!-- écran -->
+  <rect x="5.6" y="3" width="5.2" height="5.2" rx="0.5" fill="#2a2f31"/>
+  <!-- bloc gris : lecteurs -->
+  <rect x="5.6" y="9.4" width="7" height="4" rx="0.6" fill="#c9cdcf"/>
+  <rect x="6.5" y="10" width="1.8" height="2.2" rx="0.3" fill="#2a2f31"/>
+  <rect x="10.4" y="10" width="1.6" height="2.6" rx="0.3" fill="#1c1d1e"/>
+  <!-- fente de sortie du ticket -->
+  <rect x="6.4" y="14.6" width="3.6" height="1.3" rx="0.3" fill="#1c1d1e"/>
+</svg>

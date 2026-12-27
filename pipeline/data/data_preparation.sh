@@ -257,6 +257,8 @@ else
   # * | 00:25
   echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Interpolate forest trees..."
   run_sql "processing/sql/tree.sql"
+  echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Trees along tree rows..."
+  run_sql "processing/sql/tree_row.sql"
 
   # * | 00:02
   echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Adjust feature direction..."
@@ -370,6 +372,10 @@ else
   echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Snap directional road marking nodes..."
   run_sql "processing/sql/road_marking_nodes.sql"
 
+  # Dependency: lanes_clipped from road_marking_lanes_prepare.sql; road_marking_node/way from import
+  echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Painted inscriptions (road_marking_text)..."
+  run_sql "processing/sql/road_marking_text.sql"
+
   # * | 00:27 | Dependency: highway_areas from highway_area_centerline.sql; highway_junctions_clipping_areas from road_marking_lanes_prepare.sql
   echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Merge centerline areas at junctions..."
   run_sql "processing/sql/highway_area_centerline_junctions.sql"
@@ -396,6 +402,7 @@ else
   # * | 00:02 | Dependency: highway_area from highway_area_merge.sql; highway from highway_preparation.sql
   echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Derive surface for OSM highway_area without surface..."
   run_sql "processing/sql/highway_area_surface.sql"
+  run_sql "processing/sql/tactile_paving_side.sql"
 
   # + | 02:40 | Dependency: highway_area from highway_area_merge.sql;
   #            parking/street_parking.gpkg (TILDA) or parking/street_parking_lines.geojson

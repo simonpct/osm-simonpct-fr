@@ -56,6 +56,8 @@ DROP FUNCTION IF EXISTS _path_corner_ok(geometry, geometry, double precision, ge
 DROP FUNCTION IF EXISTS _path_node_corners(geometry, double precision[], double precision[], geometry[], geometry[], double precision[], double precision, double precision, double precision);
 DROP FUNCTION IF EXISTS _path_cutter(geometry, double precision, double precision, geometry, geometry);
 DROP FUNCTION IF EXISTS _path_safe_difference(geometry, geometry);
+DROP FUNCTION IF EXISTS _path_on_line(geometry, geometry);
+DROP FUNCTION IF EXISTS _path_safe_intersects(geometry, geometry);
 DROP FUNCTION IF EXISTS _path_set_end(geometry, text, geometry);
 DROP FUNCTION IF EXISTS _path_lead_in(geometry, text, geometry, double precision);
 DROP FUNCTION IF EXISTS _path_gore_ring(geometry, geometry);
@@ -576,6 +578,50 @@ EXCEPTION WHEN OTHERS THEN
         RETURN ST_Difference(ST_MakeValid(a), ST_MakeValid(b));
     EXCEPTION WHEN OTHERS THEN
         RETURN a;
+    END;
+END;
+$$;
+
+
+-- True if the polygon shares a 1-dimensional overlap with the line. Keeps going on
+-- GEOS topology errors (invalid input): retries on a repaired polygon, else FALSE.
+-- PARALLEL UNSAFE: the EXCEPTION handlers start subtransactions.
+CREATE FUNCTION _path_on_line(poly geometry, line geometry)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+PARALLEL UNSAFE
+AS $$
+BEGIN
+    RETURN ST_Relate(poly, line, '1********');
+EXCEPTION WHEN OTHERS THEN
+    BEGIN
+        RETURN ST_Relate(ST_Buffer(ST_MakeValid(poly), 0), line, '1********');
+    EXCEPTION WHEN OTHERS THEN
+        RETURN FALSE;
+    END;
+END;
+$$;
+
+
+-- ST_Intersects that survives GEOS topology errors on near-degenerate polygons:
+-- retries on grid-snapped, repaired copies and finally falls back to FALSE.
+-- PARALLEL UNSAFE: the EXCEPTION handlers start subtransactions.
+CREATE FUNCTION _path_safe_intersects(a geometry, b geometry)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+PARALLEL UNSAFE
+AS $$
+BEGIN
+    RETURN ST_Intersects(a, b);
+EXCEPTION WHEN OTHERS THEN
+    BEGIN
+        RETURN ST_Intersects(
+            ST_MakeValid(ST_SnapToGrid(a, 0.0001)),
+            ST_MakeValid(ST_SnapToGrid(b, 0.0001)));
+    EXCEPTION WHEN OTHERS THEN
+        RETURN FALSE;
     END;
 END;
 $$;
@@ -1647,7 +1693,7 @@ SELECT
     COALESCE(
         res.line IS NOT NULL
         AND NOT ST_IsEmpty(res.line)
-        AND ST_Relate(d.geom, res.line, '1********'),
+        AND _path_on_line(d.geom, res.line),
         FALSE
     ) AS on_line
 FROM _path_arm a
@@ -1707,6 +1753,12 @@ CROSS JOIN LATERAL (
 CROSS JOIN LATERAL ST_Dump(res.geom) d
 WHERE ST_Dimension(d.geom) = 2;
 
+-- pieces come from polygon differences and can be invalid: repair before predicates
+UPDATE _path_piece
+SET geom = ST_CollectionExtract(ST_MakeValid(geom), 3)
+WHERE NOT ST_IsValid(geom);
+DELETE FROM _path_piece WHERE geom IS NULL OR ST_IsEmpty(geom);
+
 CREATE INDEX _path_piece_run_idx ON _path_piece (run_id);
 ANALYZE _path_piece;
 
@@ -1756,7 +1808,7 @@ keep AS (
             AND e.run_id <> c.run_id
             AND o.on_line
             AND o.geom && c.geom
-            AND ST_Intersects(o.geom, c.geom)
+            AND _path_safe_intersects(o.geom, c.geom)
       ), 0) <= 0.5 * ST_Area(c.geom)
 )
 DELETE FROM _path_piece p
@@ -2004,6 +2056,8 @@ DROP FUNCTION IF EXISTS _path_corner_ok(geometry, geometry, double precision, ge
 DROP FUNCTION IF EXISTS _path_node_corners(geometry, double precision[], double precision[], geometry[], geometry[], double precision[], double precision, double precision, double precision);
 DROP FUNCTION IF EXISTS _path_cutter(geometry, double precision, double precision, geometry, geometry);
 DROP FUNCTION IF EXISTS _path_safe_difference(geometry, geometry);
+DROP FUNCTION IF EXISTS _path_on_line(geometry, geometry);
+DROP FUNCTION IF EXISTS _path_safe_intersects(geometry, geometry);
 DROP FUNCTION IF EXISTS _path_set_end(geometry, text, geometry);
 DROP FUNCTION IF EXISTS _path_lead_in(geometry, text, geometry, double precision);
 DROP FUNCTION IF EXISTS _path_gore_ring(geometry, geometry);

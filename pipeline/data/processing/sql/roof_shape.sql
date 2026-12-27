@@ -71,6 +71,25 @@ DROP TABLE IF EXISTS roof_parts;
 
 -- Long and short side of the oriented envelope, plus the unit vector of the
 -- long side. Lengths are CRS units (see file header).
+-- ST_Intersects that survives GEOS topology errors on near-degenerate polygons:
+-- retries on grid-snapped, repaired copies and finally falls back to FALSE.
+CREATE OR REPLACE FUNCTION pg_temp.roof_safe_intersects(a geometry, b geometry)
+RETURNS boolean
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RETURN ST_Intersects(a, b);
+EXCEPTION WHEN OTHERS THEN
+    BEGIN
+        RETURN ST_Intersects(
+            ST_MakeValid(ST_SnapToGrid(a, 0.0001)),
+            ST_MakeValid(ST_SnapToGrid(b, 0.0001)));
+    EXCEPTION WHEN OTHERS THEN
+        RETURN FALSE;
+    END;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION pg_temp.roof_long_axis(g geometry)
 RETURNS TABLE(long_m double precision, short_m double precision, ux double precision, uy double precision)
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -870,6 +889,16 @@ WHERE ST_GeometryType(d.geom) = 'ST_Polygon'
 
 ANALYZE roof_rest;
 
+-- GEOS predicates below throw on invalid input: repair facets and rest pieces first.
+UPDATE roof_facet
+SET geom = ST_CollectionExtract(ST_MakeValid(geom), 3)
+WHERE NOT ST_IsValid(geom);
+UPDATE roof_rest
+SET geom = ST_CollectionExtract(ST_MakeValid(geom), 3)
+WHERE NOT ST_IsValid(geom);
+DELETE FROM roof_facet WHERE geom IS NULL OR ST_IsEmpty(geom);
+DELETE FROM roof_rest WHERE geom IS NULL OR ST_IsEmpty(geom);
+
 UPDATE roof_facet AS f
 SET geom = ST_CollectionExtract(ST_MakeValid(ST_UnaryUnion(ST_Collect(f.geom, a.geom))), 3)
 FROM (
@@ -879,7 +908,7 @@ FROM (
         SELECT f2.facet_id
         FROM roof_facet AS f2
         WHERE f2.mass_id = r.mass_id
-          AND ST_Intersects(f2.geom, r.geom)
+          AND pg_temp.roof_safe_intersects(f2.geom, r.geom)
         ORDER BY ST_Length(ST_CollectionExtract(ST_Intersection(ST_Boundary(f2.geom), ST_Boundary(r.geom)), 2)) DESC,
                  ST_Distance(ST_Centroid(f2.geom), ST_Centroid(r.geom)), f2.facet_id
         LIMIT 1
@@ -896,6 +925,12 @@ FROM (
     GROUP BY COALESCE(touch.facet_id, near.facet_id)
 ) AS a
 WHERE f.facet_id = a.facet_id;
+
+-- merged facets can come out invalid (near-degenerate slivers): repair again
+UPDATE roof_facet
+SET geom = ST_CollectionExtract(ST_MakeValid(geom), 3)
+WHERE NOT ST_IsValid(geom);
+DELETE FROM roof_facet WHERE geom IS NULL OR ST_IsEmpty(geom);
 
 -- Ridge or edge where two facets of one generic mass meet.
 INSERT INTO roof_gen_line (class, layer, geom)
@@ -916,9 +951,9 @@ JOIN roof_mass AS m
 JOIN roof_facet AS b
   ON b.mass_id = a.mass_id
  AND b.facet_id > a.facet_id
- AND ST_Intersects(a.geom, b.geom)
+ AND pg_temp.roof_safe_intersects(a.geom, b.geom)
 CROSS JOIN LATERAL ST_Dump(
-    ST_LineMerge(ST_CollectionExtract(ST_Intersection(a.geom, b.geom), 2))
+    ST_LineMerge(ST_CollectionExtract(ST_Intersection(a.geom, b.geom, 0.001), 2))
 ) AS d
 WHERE ST_GeometryType(d.geom) = 'ST_LineString'
   AND ST_Length(d.geom) > 0;

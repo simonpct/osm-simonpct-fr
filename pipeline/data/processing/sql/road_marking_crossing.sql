@@ -662,6 +662,8 @@ SELECT
         WHEN sm.eff_crossing_markings = 'dashes' THEN 'dashed'::text
         WHEN sm.eff_crossing_markings = 'lines' THEN 'solid'::text
         WHEN sm.eff_crossing_markings = 'lines:paired' THEN 'double_solid'::text
+        -- France : traversée cyclable sans précision = pictogrammes (le tiret est le défaut allemand)
+        WHEN sm.source_highway = 'cycleway' AND sm.eff_crossing IN ('traffic_signals', 'marked') THEN 'pictograms'::text
         WHEN sm.eff_crossing IN ('traffic_signals', 'marked') THEN 'dashed'::text
         ELSE NULL::text
     END AS merge_stroke,
@@ -1091,6 +1093,8 @@ SELECT
         WHEN ccm.eff_crossing_markings = 'dashes' THEN 'dashed'::text
         WHEN ccm.eff_crossing_markings = 'lines' THEN 'solid'::text
         WHEN ccm.eff_crossing_markings = 'lines:paired' THEN 'double_solid'::text
+        -- France : traversée cyclable sans précision = pictogrammes (le tiret est le défaut allemand)
+        WHEN ccm.source_highway = 'cycleway' AND ccm.eff_crossing IN ('traffic_signals', 'marked') THEN 'pictograms'::text
         WHEN ccm.eff_crossing IN ('traffic_signals', 'marked') THEN 'dashed'::text
         ELSE NULL::text
     END AS stroke_raw,

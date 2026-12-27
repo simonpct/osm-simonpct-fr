@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Poubelle biflux (deux flux de déchets), vue de dessus : corps ovale allongé gris anthracite,
+     une ouverture ronde par flux, couvercle jaune vif côté recyclage. Dessin d'après une photo (Nancy). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="39.285336mm" height="45.970455mm" viewBox="0 0 39.285336 45.970455" version="1.1">
+  <!-- corps -->
+  <rect x="0.9" y="12.5" width="37.5" height="21" rx="10.5" ry="10.5" fill="#4a4e51" stroke="#2b2d2f" stroke-width="1.3"/>
+  <!-- séparation entre les deux compartiments -->
+  <line x1="19.64" y1="13" x2="19.64" y2="33" stroke="#2b2d2f" stroke-width="1.1"/>
+  <!-- flux 1 : ouverture ordinaire -->
+  <circle cx="10.6" cy="23" r="5.6" fill="#1c1d1e" stroke="#2b2d2f" stroke-width="0.7"/>
+  <!-- flux 2 : couvercle jaune vif (recyclage) -->
+  <circle cx="28.7" cy="23" r="6.6" fill="#ffe500" stroke="#2b2d2f" stroke-width="0.7"/>
+  <circle cx="28.7" cy="23" r="3.7" fill="#1c1d1e"/>
+</svg>

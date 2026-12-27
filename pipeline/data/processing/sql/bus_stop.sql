@@ -122,6 +122,7 @@ WITH sign_node AS (
         n.osm_id,
         n.name,
         n.shelter,
+        n.trolleybus,
         COALESCE(n.layer, p.layer, 0) AS layer,
         false AS moved,
         n.geom
@@ -155,6 +156,7 @@ moved_edge AS (
         s.osm_id,
         s.name,
         s.shelter,
+        s.trolleybus,
         COALESCE(s.layer, s.p_layer, 0) AS layer,
         s.p_geom,
         ST_ClosestPoint(s.p_geom, s.geom) AS edge_geom
@@ -172,6 +174,7 @@ moved AS (
         osm_id,
         name,
         shelter,
+        trolleybus,
         layer,
         true AS moved,
         pg_temp.bus_stop_sign_inset(
@@ -185,7 +188,7 @@ moved AS (
     FROM moved_edge
 ),
 unmatched AS (
-    SELECT osm_type, osm_id, name, shelter, COALESCE(layer, 0) AS layer, false AS moved, geom
+    SELECT osm_type, osm_id, name, shelter, trolleybus, COALESCE(layer, 0) AS layer, false AS moved, geom
     FROM stop_position
     WHERE p_id IS NULL
 )
@@ -194,6 +197,7 @@ SELECT
     osm_id,
     name,
     shelter,
+    trolleybus,
     layer,
     moved,
     ST_SetSRID(geom, :bus_stop_srid)::geometry(Point, :bus_stop_srid) AS geom
@@ -207,3 +211,77 @@ FROM (
 ORDER BY osm_type, osm_id;
 
 CREATE INDEX bus_stop_sign_geom_idx ON bus_stop_sign USING GIST (geom);
+
+
+-- 3) The stop itself, at its public_transport=stop_position: one logo, the name
+--    and the lines serving it (routes list the node with a stop* role).
+--    bus_stop_label: one point per stop_position.
+--    bus_stop_line:  one row per line at that stop, in reading order
+--                    (T lines, then C lines, then the others by number); dx is the
+--                    left edge of the badge, in metres, counted from the start of the row (the first badge starts under the stop name).
+DROP TABLE IF EXISTS bus_stop_line;
+DROP TABLE IF EXISTS bus_stop_label;
+
+CREATE TABLE bus_stop_label AS
+SELECT
+    p.osm_id,
+    p.name,
+    p.trolleybus,
+    COALESCE(p.layer, 0) AS layer,
+    ST_SetSRID(p.geom, :bus_stop_srid)::geometry(Point, :bus_stop_srid) AS geom
+FROM bus_stop_position p
+ORDER BY p.osm_id;
+
+CREATE INDEX bus_stop_label_geom_idx ON bus_stop_label USING GIST (geom);
+
+CREATE TABLE bus_stop_line AS
+WITH lines AS (
+    SELECT DISTINCT ON (l.osm_id, m.ref)
+        l.osm_id, m.ref,
+        COALESCE(NULLIF(m.colour, ''), '#6b6b6b') AS colour,
+        m.text_colour,
+        l.geom, l.layer
+    FROM bus_stop_label l
+    JOIN pt_route_member m ON m.node_id = l.osm_id AND m.role LIKE 'stop%'
+                           AND m.ref !~* :'bus_stop_line_hidden_refs'
+    ORDER BY l.osm_id, m.ref, m.colour NULLS LAST
+), ranked AS (
+    SELECT *,
+        row_number() OVER (
+            PARTITION BY osm_id
+            ORDER BY CASE WHEN ref ~ '^T' THEN 0 WHEN ref ~ '^C' THEN 1 ELSE 2 END,
+                     COALESCE(NULLIF(regexp_replace(ref, '\D', '', 'g'), '')::int, 0),
+                     ref
+        ) AS rank,
+        :bus_stop_badge_base_m::double precision + :bus_stop_badge_per_char_m::double precision * length(ref) AS width
+    FROM lines
+), placed AS (
+    SELECT *,
+        COALESCE(sum(width + :bus_stop_badge_gap_m::double precision)
+                 OVER (PARTITION BY osm_id ORDER BY rank ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)
+        AS dx
+    FROM ranked
+)
+SELECT
+    osm_id, rank, ref, colour,
+    -- readable text on the line colour: black on light colours, white on dark ones
+    COALESCE(NULLIF(text_colour, ''),
+        CASE WHEN colour ~ '^#[0-9a-fA-F]{6}$'
+              AND (0.299 * ('x' || substr(colour, 2, 2))::bit(8)::int
+                 + 0.587 * ('x' || substr(colour, 4, 2))::bit(8)::int
+                 + 0.114 * ('x' || substr(colour, 6, 2))::bit(8)::int) > 160
+             THEN '#000000' ELSE '#ffffff' END) AS text_colour,
+    dx::real AS dx,
+    layer,
+    geom
+FROM placed
+ORDER BY osm_id, rank;
+
+CREATE INDEX bus_stop_line_geom_idx ON bus_stop_line USING GIST (geom);
+
+-- one logo per stop: drop the platform signs that a stop_position replaces
+DELETE FROM bus_stop_sign s
+WHERE EXISTS (
+    SELECT 1 FROM bus_stop_label l
+    WHERE ST_DWithin(l.geom, s.geom, metres(:'bus_stop_label_replace_dist_m'::double precision))
+);

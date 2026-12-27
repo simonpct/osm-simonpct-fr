@@ -5,6 +5,9 @@
 --   datasource key='tid'; last drawing-order key of every layer)
 -- * VACUUM ANALYZE so the planner sees the real row counts
 
+\i 'processing/sql/road_marking_dedupe.sql'
+\i 'processing/sql/road_marking_text.sql'
+
 CREATE TEMP TABLE render_prepare_tables (table_name text PRIMARY KEY);
 INSERT INTO render_prepare_tables (table_name) VALUES
     ('highway_area'),
@@ -26,6 +29,8 @@ INSERT INTO render_prepare_tables (table_name) VALUES
     ('bus_stop_polygon'),
     ('bus_stop_way'),
     ('bus_stop_sign'),
+    ('bus_stop_label'),
+    ('bus_stop_line'),
     ('highway_steps'),
     ('highway_oneway'),
     ('street_parking'),

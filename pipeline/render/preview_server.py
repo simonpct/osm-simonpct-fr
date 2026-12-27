@@ -1707,6 +1707,13 @@ class PreviewHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(TILES_DIR), **kwargs)
 
+    def handle(self) -> None:
+        # JOSM and browsers drop connections while panning; that is not an error
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def log_message(self, fmt: str, *args) -> None:
         # Quieter default: skip tile GETs noise somewhat by only logging API / errors
         path = args[0] if args else ""
@@ -1831,6 +1838,10 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             ctype = tile_content_type(tile_path)
             data = tile_path.read_bytes()
             self._send(200, data, ctype)
+            return
+        if TILE_PATH_RE.match(parsed.path):
+            # tile not rendered (yet): plain 404, no directory-handler fallback
+            self._send(404, b"", "text/plain")
             return
         if parsed.path in ("/", "/preview.html"):
             self._send(200, PREVIEW_HTML.read_bytes(), "text/html; charset=utf-8")
