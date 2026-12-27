@@ -1,0 +1,28 @@
+/* Fiches au clic (fiches.js) */
+.maplibregl-popup-content{padding:0;border-radius:12px;overflow:hidden;box-shadow:0 6px 24px #0005}
+.maplibregl-popup{z-index:2}
+.fiche{width:300px;background:#fff;color:#1c1f26;font:14px/1.35 system-ui,sans-serif}
+.fiche header{display:flex;gap:10px;align-items:center;padding:12px 14px;background:#1f2a44;color:#fff}
+.fiche header img{width:34px;height:34px;border-radius:50%;box-shadow:0 0 0 2px #fff}
+.fiche header div{flex:1;min-width:0}.fiche h2{margin:0;font-size:17px}.fiche header p{margin:2px 0 0;font-size:13px;opacity:.85}
+.fiche .croix{border:0;background:none;color:#fff;font-size:22px;line-height:1;cursor:pointer;padding:4px;align-self:flex-start}
+.fiche .corps{max-height:45vh;overflow:auto;padding:0 14px}.fiche .corps>*:first-child{margin-top:10px}.fiche .corps>*:last-child{margin-bottom:10px}
+.fiche [hidden]{display:none!important}
+.fiche .jour{display:flex;justify-content:space-between;gap:12px;padding:2px 8px;border-radius:5px}.fiche .jour.actuel{background:#e6f4ea;font-weight:600}
+.fiche .brut{margin:0}
+.fiche .puce{display:inline-block;background:#eef1f6;border-radius:20px;padding:3px 10px;font-size:13px}
+.fiche .ligne{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid #eee}
+.fiche .ligne button{border:0;background:none;color:#2b4c9b;font:inherit;cursor:pointer;padding:4px 0}
+.fiche .pastille{display:inline-block;border:0;min-width:40px;padding:0 7px;height:24px;line-height:24px;border-radius:6px;text-align:center;font:600 13px system-ui,sans-serif}
+.fiche .pastilles{display:flex;flex-wrap:wrap;gap:6px}
+.fiche .actions{display:flex;border-top:1px solid #e5e7ec}
+.fiche .actions>*{flex:1;text-align:center;padding:10px 6px;border:0;background:none;color:#2b4c9b;font:inherit;text-decoration:none;cursor:pointer}
+/* téléphone : panneau qui glisse depuis le bas */
+.fiche.feuille{position:fixed;left:0;right:0;bottom:0;width:auto;z-index:3;border-radius:18px 18px 0 0;overflow:hidden;box-shadow:0 -4px 20px #0006;padding-bottom:env(safe-area-inset-bottom);animation:monte .2s ease-out}
+.feuille header{position:relative;padding-top:18px}
+.feuille header::before{content:'';position:absolute;top:7px;left:calc(50% - 20px);width:40px;height:4px;border-radius:2px;background:#ffffff66}
+.feuille .pastilles .pastille{height:34px;line-height:34px;min-width:46px;font-size:16px;border-radius:9px;cursor:pointer}
+.feuille .actions{border-top:0;gap:8px;padding:4px 14px 14px}
+.feuille .actions>*{border-radius:22px;background:#eef1f6;color:#1f2a44}.feuille .actions>*:first-child{background:#1f2a44;color:#fff}
+@keyframes monte{from{transform:translateY(100%)}}
+@media(prefers-reduced-motion:reduce){.fiche.feuille{animation:none}}

@@ -10,32 +10,59 @@ from osgeo import gdal, ogr, osr
 
 gdal.UseExceptions()
 
-CALQUES = {
-    "poi": (ogr.wkbPoint, "SELECT category, name, opening_hours, wheelchair, geom FROM poi"),
-    # un arrêt par stop_position avec ses lignes, plus les quais qui n'en ont pas
-    "arrets": (ogr.wkbPoint, """
-        SELECT l.name, COALESCE((SELECT json_agg(json_build_array(s.ref, s.colour, s.text_colour) ORDER BY s.rank)
-                                 FROM bus_stop_line s WHERE s.osm_id = l.osm_id), '[]')::text AS lignes, l.geom
-        FROM bus_stop_label l
+# Quais (positions d'arrêt et poteaux) regroupés en stations : même nom, à moins de 150 m.
+STATIONS = """
+    WITH quai AS (
+        SELECT l.osm_id, l.name, l.geom FROM bus_stop_label l
         UNION ALL
-        SELECT name, '[]', geom FROM bus_stop_sign"""),
-    # tracés : un trait par chemin et par ligne, décalé pour que les lignes d'une même rue restent visibles
+        SELECT NULL, name, geom FROM bus_stop_sign
+    ), groupe AS (
+        SELECT *, lower(regexp_replace(COALESCE(name, ''), '[–—[:space:]-]+', ' ', 'g')) AS cle FROM quai
+    ), station AS (
+        SELECT *, ST_ClusterDBSCAN(geom, 150 * 1.5, 1) OVER (PARTITION BY cle) AS amas FROM groupe
+    ), desserte AS (
+        SELECT DISTINCT ON (q.cle, q.amas, s.ref) q.cle, q.amas, s.ref, s.colour, s.text_colour
+        FROM station q JOIN bus_stop_line s ON s.osm_id = q.osm_id
+    ), infos AS (
+        SELECT q.cle, q.amas, mode() WITHIN GROUP (ORDER BY q.name) AS name, ST_Centroid(ST_Collect(q.geom)) AS centre,
+            COALESCE((SELECT json_agg(json_build_array(d.ref, d.colour, d.text_colour)
+                                      ORDER BY regexp_replace(d.ref, '[0-9].*$', ''),
+                                               NULLIF(regexp_replace(d.ref, '[^0-9]', '', 'g'), '')::int, d.ref)
+                      FROM desserte d WHERE d.cle = q.cle AND d.amas = q.amas), '[]')::text AS lignes
+        FROM station q GROUP BY q.cle, q.amas
+    )
+"""
+
+CALQUES = {
+    "poi": (ogr.wkbPoint,
+            "SELECT category, name, opening_hours, wheelchair, osm_type, osm_id, geom FROM poi"),
+    # un panneau par station, et un point par quai
+    "arrets": (ogr.wkbPoint, STATIONS + """
+        SELECT name, lignes, json_array_length(lignes::json) AS nombre, centre AS geom FROM infos
+        WHERE name IS NOT NULL"""),
+    "quais": (ogr.wkbPoint, STATIONS + """
+        SELECT i.name, i.lignes, q.geom FROM station q JOIN infos i USING (cle, amas)"""),
+    # tracés : un ruban par ligne, décalé pour que les lignes d'une même rue restent côte à côte
     "lignes": (ogr.wkbUnknown, """
         WITH chemin AS (
-            SELECT osm_id, ST_LineMerge(ST_Collect(geom)) AS geom FROM highway
+            SELECT osm_id, ST_GeometryN(ST_LineMerge(ST_Collect(geom)), 1) AS geom FROM highway
             WHERE osm_id IN (SELECT way_id FROM pt_route_member) GROUP BY osm_id
+        ), oriente AS (
+            -- tous les chemins d'ouest en est, sinon le décalage change de côté
+            SELECT osm_id, CASE WHEN ST_X(ST_StartPoint(geom)) > ST_X(ST_EndPoint(geom))
+                                THEN ST_Reverse(geom) ELSE geom END AS geom FROM chemin
         ), ligne AS (
             SELECT DISTINCT ON (way_id, ref) way_id, ref, COALESCE(NULLIF(colour, ''), '#6b6b6b') AS colour
             FROM pt_route_member WHERE way_id IS NOT NULL
             ORDER BY way_id, ref, colour NULLS LAST
+        ), rang AS (
+            SELECT way_id, ref, colour, (row_number() OVER (PARTITION BY way_id ORDER BY ref)
+                - (count(*) OVER (PARTITION BY way_id) + 1) / 2.0)::real AS decalage
+            FROM ligne
         )
-        SELECT ref, colour,
-            (row_number() OVER (PARTITION BY way_id ORDER BY ref)
-             - (count(*) OVER (PARTITION BY way_id) + 1) / 2.0)::real AS decalage,
-            -- tous les chemins dans le même sens, sinon le décalage change de côté
-            CASE WHEN ST_X(ST_StartPoint(ST_GeometryN(geom, 1))) > ST_X(ST_EndPoint(ST_GeometryN(geom, 1)))
-                 THEN ST_Reverse(geom) ELSE geom END AS geom
-        FROM ligne JOIN chemin ON chemin.osm_id = ligne.way_id"""),
+        SELECT ref, colour, decalage, (ST_Dump(ST_LineMerge(ST_Collect(geom), true))).geom AS geom
+        FROM rang JOIN oriente ON oriente.osm_id = rang.way_id
+        GROUP BY ref, colour, decalage"""),
     "entrees": (ogr.wkbPoint, """
         SELECT CASE WHEN subclass = 'main' THEN 1 ELSE 0 END AS principale, geom FROM feature_node
         WHERE class = 'entrance' AND subclass IS DISTINCT FROM 'parking_entrance'"""),

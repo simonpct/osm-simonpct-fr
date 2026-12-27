@@ -1,5 +1,6 @@
 // Calques vectoriels posés sur le fond : POI, arrêts, entrées des bâtiments.
 // Les données viennent de nancy-calques.pmtiles (scripts/calques.py).
+import {ouvrirFiche} from './fiches.js';
 
 const CATEGORIES = {
   cafe: 'Café', restaurant: 'Restaurant', fast_food: 'Restauration rapide', bar: 'Bar', beer: 'Pub', ice_cream: 'Glacier',
@@ -12,12 +13,14 @@ const CATEGORIES = {
 };
 const POLICE = 'Source Sans 3';
 const RATIO = 2; // images dessinées en double résolution
+const RATIO_ICONE = 3; // marge pour l'agrandissement au survol
+const FONCE = '#1f2a44';
 
 async function icone(nom) {
   const image = new Image();
   image.src = `icones/${nom}.svg`;
   await image.decode();
-  const taille = (nom === 'station' ? 30 : 20) * RATIO;
+  const taille = (nom === 'station' ? 30 : 20) * RATIO_ICONE;
   const toile = new OffscreenCanvas(taille, taille).getContext('2d');
   toile.drawImage(image, 0, 0, taille, taille);
   return toile.getImageData(0, 0, taille, taille);
@@ -31,71 +34,96 @@ function couleurTexte(fond) {
   return 0.299 * r + 0.587 * v + 0.114 * b > 160 ? '#000' : '#fff';
 }
 
-// Étiquette d'un arrêt : le nom (halo blanc) centré au-dessus de la rangée des lignes.
-function etiquetteArret(nom, lignes) {
-  const ecart = 3, hauteur = 16, marge = 4, halo = 4;
+// Panneau d'une station : nom sur fond foncé, pastilles des lignes, pied posé sur la station.
+function panneauStation(nom, lignes) {
+  const marge = 6, ecart = 3, pastille = 16, enTete = 21, pied = 12, rayon = 4, parRangee = 6;
   const policeNom = `600 13px "${POLICE}"`, policeLigne = `600 11px "${POLICE}"`;
   const mesure = new OffscreenCanvas(1, 1).getContext('2d');
-  mesure.font = policeNom;
-  const largeurNom = mesure.measureText(nom).width;
   mesure.font = policeLigne;
-  const largeurs = lignes.map(([ref]) => Math.max(hauteur, mesure.measureText(ref).width + 2 * marge));
-  const rangee = largeurs.reduce((s, l) => s + l, 0) + ecart * Math.max(0, lignes.length - 1);
-  const largeur = Math.ceil(Math.max(largeurNom, rangee) + 2 * halo);
-  const haut = 18 + (lignes.length ? ecart + hauteur : 0);
+  const rangees = [];
+  lignes.forEach(([ref, couleur, texte], i) => {
+    if (i % parRangee === 0) rangees.push([]);
+    rangees.at(-1).push({ref, couleur, texte, largeur: Math.max(pastille, mesure.measureText(ref).width + 8)});
+  });
+  const largeurRangee = r => r.reduce((s, p) => s + p.largeur, 0) + ecart * (r.length - 1);
+  mesure.font = policeNom;
+  const largeur = Math.ceil(Math.max(mesure.measureText(nom).width + 4, ...rangees.map(largeurRangee)) + 2 * marge);
+  const corps = rangees.length ? rangees.length * (pastille + ecart) + 5 : 0;
+  const haut = enTete + corps;
+  const bord = 6, total = haut + pied + rayon + bord; // bord : place de l'ombre
 
-  const c = new OffscreenCanvas(largeur * RATIO, haut * RATIO).getContext('2d');
+  const c = new OffscreenCanvas((largeur + 2 * bord) * RATIO, (total + bord) * RATIO).getContext('2d');
   c.scale(RATIO, RATIO);
+  c.translate(bord, bord);
+  c.save();
+  c.shadowColor = 'rgba(0,0,0,.35)';
+  c.shadowBlur = 8;
+  c.shadowOffsetY = 3;
+  c.fillStyle = '#fff';
+  c.beginPath();
+  c.roundRect(0, 0, largeur, haut, 7);
+  c.fill();
+  c.restore();
+  c.fillStyle = FONCE;
+  c.beginPath();
+  c.roundRect(0, 0, largeur, enTete, corps ? [7, 7, 0, 0] : 7);
+  c.fill();
+  c.fillRect(largeur / 2 - 1, haut, 2, pied);
+  c.beginPath();
+  c.arc(largeur / 2, haut + pied, rayon, 0, 2 * Math.PI);
+  c.fill();
+  c.strokeStyle = '#fff';
+  c.lineWidth = 2;
+  c.stroke();
+
   c.textAlign = 'center';
   c.textBaseline = 'middle';
+  c.fillStyle = '#fff';
   c.font = policeNom;
-  c.lineJoin = 'round';
-  c.lineWidth = halo;
-  c.strokeStyle = '#fff';
-  c.strokeText(nom, largeur / 2, 9);
-  c.fillStyle = '#1a1a1a';
-  c.fillText(nom, largeur / 2, 9);
-
+  c.fillText(nom, largeur / 2, enTete / 2 + 0.5);
   c.font = policeLigne;
-  let x = (largeur - rangee) / 2;
-  lignes.forEach(([ref, couleur, texte], i) => {
-    c.fillStyle = couleur;
-    c.beginPath();
-    c.roundRect(x, 18 + ecart, largeurs[i], hauteur, 4);
-    c.fill();
-    c.fillStyle = texte || couleurTexte(couleur);
-    c.fillText(ref, x + largeurs[i] / 2, 18 + ecart + hauteur / 2 + 0.5);
-    x += largeurs[i] + ecart;
+  rangees.forEach((rangee, n) => {
+    let x = (largeur - largeurRangee(rangee)) / 2;
+    const y = enTete + 4 + n * (pastille + ecart);
+    for (const {ref, couleur, texte, largeur: l} of rangee) {
+      c.fillStyle = couleur;
+      c.beginPath();
+      c.roundRect(x, y, l, pastille, 4);
+      c.fill();
+      c.fillStyle = texte || couleurTexte(couleur);
+      c.fillText(ref, x + l / 2, y + pastille / 2 + 0.5);
+      x += l + ecart;
+    }
   });
-  return c.getImageData(0, 0, largeur * RATIO, haut * RATIO);
+  return c.getImageData(0, 0, c.canvas.width, c.canvas.height);
 }
 
-// Fenêtre d'information. Les textes viennent d'OSM : jamais interprétés comme du HTML.
-function fiche(lignes) {
-  const bloc = document.createElement('div');
-  lignes.filter(Boolean).forEach((texte, i) => {
-    const p = bloc.appendChild(document.createElement(i ? 'div' : 'strong'));
-    p.textContent = texte;
-  });
-  return bloc;
-}
+// Rubans : largeur et écartement selon le zoom.
+const selonZoom = expression => ['interpolate', ['linear'], ['zoom'],
+  14, expression(0.5), 17, expression(1), 20, expression(1.7)];
+const LARGEUR = 2.6, ECART = 3.6;
 
 export async function ajouterCalques(maplibregl, map, url) {
   const police = new FontFace(POLICE, 'url(fonts/SourceSans3-Semibold.otf)', {weight: '600'});
   document.fonts.add(await police.load());
-  await Promise.all(Object.keys(CATEGORIES).map(async nom => map.addImage(nom, await icone(nom), {pixelRatio: RATIO})));
+  await Promise.all(Object.keys(CATEGORIES).map(async nom => map.addImage(nom, await icone(nom), {pixelRatio: RATIO_ICONE})));
 
   map.setMissingStyleImageResolver(async id => {
-    if (!id.startsWith('arret|') || map.hasImage(id)) return;
+    if (!id.startsWith('station|') || map.hasImage(id)) return;
     const [, nom, lignes] = id.split('|');
-    map.addImage(id, etiquetteArret(nom, JSON.parse(lignes)), {pixelRatio: RATIO});
+    map.addImage(id, panneauStation(nom, JSON.parse(lignes)), {pixelRatio: RATIO});
   });
 
   map.addSource('calques', {type: 'vector', url: 'pmtiles://' + url});
   const couche = c => map.addLayer({source: 'calques', ...c});
   // Zooms MapLibre : un de moins que les zooms des tuiles du fond.
-  couche({id: 'lignes', type: 'line', 'source-layer': 'lignes', layout: {'line-cap': 'round', 'line-join': 'round'},
-    paint: {'line-color': ['get', 'colour'], 'line-width': 4, 'line-offset': ['*', ['get', 'decalage'], 4], 'line-opacity': 0.9}});
+  const ruban = (id, couleur, largeur, filtre) => couche({id, type: 'line', 'source-layer': 'lignes',
+    ...(filtre && {filter: filtre}), layout: {'line-cap': 'round', 'line-join': 'round'},
+    paint: {'line-color': couleur, 'line-width': selonZoom(z => largeur * z),
+      'line-offset': selonZoom(z => ['*', ['get', 'decalage'], ECART * z])}});
+  ruban('lignes-fond', '#fff', LARGEUR + 2);
+  ruban('lignes', ['get', 'colour'], LARGEUR);
+  ruban('ligne-choisie', ['get', 'colour'], 2 * LARGEUR, ['==', ['get', 'ref'], '']);
   couche({id: 'entrees', type: 'circle', 'source-layer': 'entrees', minzoom: 17.5, paint: {
     'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 18, ['case', ['==', ['get', 'principale'], 1], 4.5, 3.5],
       20, ['case', ['==', ['get', 'principale'], 1], 9, 7]],
@@ -104,21 +132,52 @@ export async function ajouterCalques(maplibregl, map, url) {
     'circle-stroke-width': 1.5}});
   couche({id: 'poi', type: 'symbol', 'source-layer': 'poi', minzoom: 17, filter: ['!=', ['get', 'category'], 'station'],
     layout: {'icon-image': ['get', 'category'], 'icon-padding': 0}});
+  couche({id: 'quais', type: 'circle', 'source-layer': 'quais', minzoom: 16, paint: {
+    'circle-radius': 4, 'circle-color': '#fff', 'circle-stroke-color': FONCE, 'circle-stroke-width': 3}});
+  // Les stations les mieux desservies passent en premier quand les panneaux se gênent.
   couche({id: 'arrets', type: 'symbol', 'source-layer': 'arrets', minzoom: 15.5, layout: {
-    'icon-image': ['concat', 'arret|', ['coalesce', ['get', 'name'], ''], '|', ['get', 'lignes']], 'icon-padding': 0}});
+    'icon-image': ['concat', 'station|', ['get', 'name'], '|', ['get', 'lignes']], 'icon-anchor': 'bottom',
+    'icon-offset': [0, 10], 'icon-padding': 0, 'symbol-sort-key': ['-', 0, ['get', 'nombre']]}});
   couche({id: 'gare', type: 'symbol', 'source-layer': 'poi', filter: ['==', ['get', 'category'], 'station'],
     layout: {'icon-image': 'station', 'icon-allow-overlap': true}});
 
-  const contenu = {
-    poi: p => [p.name || CATEGORIES[p.category], p.name && CATEGORIES[p.category], p.opening_hours,
-      p.wheelchair === 'yes' && 'Accessible en fauteuil roulant'],
-    gare: p => [p.name ? 'Gare de ' + p.name : 'Gare'],
-    arrets: p => [p.name || 'Arrêt', JSON.parse(p.lignes).map(l => l[0]).join(' · ')],
-    lignes: p => ['Ligne ' + p.ref]
-  };
-  for (const [id, lignes] of Object.entries(contenu)) {
-    map.on('click', id, e => new maplibregl.Popup().setLngLat(id === 'lignes' ? e.lngLat : e.features[0].geometry.coordinates)
-      .setDOMContent(fiche(lignes(e.features[0].properties))).addTo(map));
+  // Survol d'un commerce ou de la gare : la même icône, agrandie d'un coup, sans transition.
+  const AUCUN = ['==', ['get', 'category'], ''];
+  couche({id: 'survol', type: 'symbol', 'source-layer': 'poi', filter: AUCUN,
+    layout: {'icon-image': ['get', 'category'], 'icon-size': 1.4, 'icon-allow-overlap': true, 'icon-ignore-placement': true}});
+  for (const id of ['poi', 'gare']) {
+    map.on('mousemove', id, e => {
+      const [lon, lat] = e.features[0].geometry.coordinates;
+      const {category, osm_id = 0} = e.features[0].properties;
+      // sans identifiant OSM, la distance départage deux icônes de même catégorie
+      map.setFilter('survol', ['all', ['==', ['get', 'category'], category], ['==', ['coalesce', ['get', 'osm_id'], 0], osm_id],
+        ['<', ['distance', {type: 'Point', coordinates: [lon, lat]}], 1]]);
+    });
+    map.on('mouseleave', id, () => map.setFilter('survol', AUCUN));
+  }
+
+  // Tracé choisi depuis une fiche : mis en avant, les autres s'effacent. null : retour à la normale.
+  const caseLignes = document.querySelector('[data-calques~="lignes"]');
+  function choisirLigne(ref) {
+    map.setFilter('ligne-choisie', ['==', ['get', 'ref'], ref ?? '']);
+    for (const id of ['lignes', 'lignes-fond']) {
+      map.setPaintProperty(id, 'line-opacity', ref ? 0.2 : 1);
+      map.setLayoutProperty(id, 'visibility', ref || caseLignes.checked ? 'visible' : 'none');
+    }
+  }
+
+  const cliquables = ['gare', 'arrets', 'quais', 'poi', 'lignes'];
+  map.on('click', e => {
+    const objets = map.queryRenderedFeatures(e.point, {layers: cliquables});
+    if (!objets.length) return;
+    // le premier de la liste des calques cliquables l'emporte
+    objets.sort((a, b) => cliquables.indexOf(a.layer.id) - cliquables.indexOf(b.layer.id));
+    const {layer, properties, geometry} = objets[0];
+    const lieu = layer.id === 'lignes' ? e.lngLat.toArray() : geometry.coordinates;
+    ouvrirFiche(maplibregl, map, {calque: layer.id, p: properties, lieu, categories: CATEGORIES,
+      couleurTexte, choisirLigne});
+  });
+  for (const id of cliquables) {
     map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; });
   }
@@ -126,7 +185,7 @@ export async function ajouterCalques(maplibregl, map, url) {
   for (const case_ of document.querySelectorAll('[data-calques]')) {
     const appliquer = () => case_.dataset.calques.split(' ').forEach(
       id => map.setLayoutProperty(id, 'visibility', case_.checked ? 'visible' : 'none'));
-    case_.addEventListener('change', appliquer);
+    case_.addEventListener('change', () => { map.setFilter('survol', AUCUN); appliquer(); });
     appliquer();
   }
 }
