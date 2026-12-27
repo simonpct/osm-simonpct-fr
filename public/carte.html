@@ -3,7 +3,7 @@
 <title>Straßenraumkarte · Grand Nancy</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="calques.css">
-<style>html,body,#map{height:100%;margin:0}#map{background:#ededed}
+<style>html,body,#map{height:100%;margin:0}#map{background:#eeeeee}
 #bouton-calques{position:absolute;top:10px;left:10px;z-index:1;width:40px;height:40px;display:grid;place-items:center;border:0;border-radius:8px;background:#1f2a44;color:#fff;box-shadow:0 2px 8px #0004;cursor:pointer}
 #ortho{position:absolute;top:58px;left:10px;z-index:1;width:236px;max-height:calc(100% - 70px);overflow:auto;background:#fff;border-radius:12px;box-shadow:0 6px 24px #0003;font:14px system-ui,sans-serif;color:#1c1f26}
 #ortho[hidden]{display:none}
@@ -67,7 +67,7 @@ const map = new maplibregl.Map({
         attribution: 'orthophoto 2026 © <a href="https://www.datagrandest.fr">Grand Nancy / DataGrandEst</a>'}
     },
     layers: [
-      {id: 'fond', type: 'background', paint: {'background-color': '#ededed'}},
+      {id: 'fond', type: 'background', paint: {'background-color': '#eeeeee'}},
       {id: 'nancy', type: 'raster', source: 'nancy'},
       // Masquée tant que l'opacité est nulle : aucune requête au WMS.
       {id: 'ortho', type: 'raster', source: 'ortho', layout: {visibility: 'none'}}

@@ -64,7 +64,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Libérer de la place sur le disque
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Construire l'image
         run: docker build -t osm-nancy docker
       - name: Préparer le dossier de travail
@@ -127,8 +129,6 @@ jobs:
         part: ${{ fromJSON(needs.preparer.outputs.parts) }}
     steps:
       - uses: actions/checkout@v7
-      - name: Libérer de la place sur le disque
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Construire l'image
         run: docker build -t osm-nancy docker
       - uses: actions/download-artifact@v8
@@ -140,6 +140,7 @@ jobs:
           PART: ${{ matrix.part }}/${{ needs.preparer.outputs.total }}
         run: |
           docker run --rm --shm-size=1g -e ZONE -e JOBS -e PART -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy importer rendre
+          df -h /
           tar -C "$RUNNER_TEMP/work" -cf "$RUNNER_TEMP/part-${{ matrix.part }}.tar" rendu
       - uses: actions/upload-artifact@v7
         with:
