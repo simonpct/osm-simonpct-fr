@@ -10,16 +10,18 @@ from osgeo import gdal, ogr, osr
 
 gdal.UseExceptions()
 
-# Quais (positions d'arrêt et poteaux) regroupés en stations : même nom, à moins de 150 m.
+# Quais (positions d'arrêt et poteaux) regroupés en stations : même nom (sans tenir compte des accents,
+# tirets et majuscules), à moins de 250 m.
 STATIONS = """
     WITH quai AS (
         SELECT l.osm_id, l.name, l.geom FROM bus_stop_label l
         UNION ALL
         SELECT NULL, name, geom FROM bus_stop_sign
     ), groupe AS (
-        SELECT *, lower(regexp_replace(COALESCE(name, ''), '[–—[:space:]-]+', ' ', 'g')) AS cle FROM quai
+        SELECT *, regexp_replace(translate(lower(COALESCE(name, '')), 'àâäçéèêëîïôöùûü', 'aaaceeeeiioouuu'),
+                                 '[–—[:space:]-]+', ' ', 'g') AS cle FROM quai
     ), station AS (
-        SELECT *, ST_ClusterDBSCAN(geom, 150 * 1.5, 1) OVER (PARTITION BY cle) AS amas FROM groupe
+        SELECT *, ST_ClusterDBSCAN(geom, 250 * 1.5, 1) OVER (PARTITION BY cle) AS amas FROM groupe
     ), desserte AS (
         SELECT DISTINCT ON (q.cle, q.amas, s.ref) q.cle, q.amas, s.ref, s.colour, s.text_colour
         FROM station q JOIN bus_stop_line s ON s.osm_id = q.osm_id
