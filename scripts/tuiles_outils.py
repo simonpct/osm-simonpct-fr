@@ -9,6 +9,8 @@
   tuiles_outils.py restreindre DOSSIER LISTE.txt
       supprime de DOSSIER les tuiles qui ne sont pas dans LISTE.txt (z/x/y par ligne) : les métatuiles
       débordent de la commune, on ne garde que les tuiles voulues
+  tuiles_outils.py repartir LISTE.txt I N SORTIE.txt
+      écrit la part I (de 1 à N) de la liste, par métatuiles entières et à coût à peu près égal
 """
 import sys
 from pathlib import Path
@@ -59,6 +61,29 @@ def restreindre(dossier: str, liste: str) -> None:
     print(f"{supprimees} tuiles hors liste supprimées de {dossier}")
 
 
+# Coût relatif d'une tuile par zoom (z20 = 1), repris de ZOOM_COST_WEIGHTS de render/xyz_tiles.py
+POIDS = {15: 9.7, 16: 14.8, 17: 3.8, 18: 1.34, 19: 1.10, 20: 1.0}
+
+
+def repartir(liste: str, part: int, parts: int, sortie: str) -> None:
+    # même découpage en métatuiles que le rendu (--metatile 8,18:16) : aucune n'est rendue deux fois
+    metas = {}
+    for ligne in open(liste):
+        if not ligne.strip():
+            continue
+        z, x, y = (int(v) for v in ligne.split("/"))
+        m = 16 if z >= 18 else 8
+        metas.setdefault((z, x // m, y // m), []).append(ligne.strip())
+    charges, choisies = [0.0] * parts, [[] for _ in range(parts)]
+    for cle in sorted(metas, key=lambda k: (-POIDS.get(k[0], 1.0) * len(metas[k]), k)):
+        i = charges.index(min(charges))
+        charges[i] += POIDS.get(cle[0], 1.0) * len(metas[cle])
+        choisies[i] += metas[cle]
+    with open(sortie, "w") as f:
+        f.writelines(t + "\n" for t in choisies[part - 1])
+    print(f"part {part}/{parts} : {len(choisies[part - 1])} tuiles sur {sum(map(len, choisies))}")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "vers-dossier":
         vers_dossier(sys.argv[2], sys.argv[3])
@@ -66,5 +91,7 @@ if __name__ == "__main__":
         garder_changees(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "restreindre":
         restreindre(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 6 and sys.argv[1] == "repartir":
+        repartir(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5])
     else:
         sys.exit(__doc__)

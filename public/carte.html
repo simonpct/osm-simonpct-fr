@@ -43,10 +43,13 @@ const ORTHO_WMS = 'https://www.datagrandest.fr/geoserver/grand-nancy/wms?service
   + '&layers=GrandNancy_2026_RVB_cog&styles=&srs=EPSG:3857&bbox={bbox-epsg-3857}&width=512&height=512'
   + '&format=image/vnd.jpeg-png&transparent=true';
 
-const nancy = [6.134237, 48.666842, 6.212627, 48.709273]; // ouest, sud, est, nord
-const margeLon = (nancy[2] - nancy[0]) * 0.1, margeLat = (nancy[3] - nancy[1]) * 0.1;
-
 maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
+
+// Emprise de la zone rendue (ouest, sud, est, nord), lue dans l'en-tête de l'archive ; Nancy à défaut.
+const nancy = await new pmtiles.PMTiles(NANCY_PMTILES).getHeader()
+  .then(h => [h.minLon, h.minLat, h.maxLon, h.maxLat])
+  .catch(() => [6.134237, 48.666842, 6.212627, 48.709273]);
+const margeLon = (nancy[2] - nancy[0]) * 0.1, margeLat = (nancy[3] - nancy[1]) * 0.1;
 
 const map = new maplibregl.Map({
   container: 'map',

@@ -670,6 +670,14 @@ else
   echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Clip highway areas to building outlines for passages..."
   run_sql "processing/sql/highway_area_building_passage.sql"
 
+  # Découpe sur un contour fourni hors OSM (scripts/tuiles_commune.py) : CLIP_SQL l'insère dans
+  # public.boundary sous l'identifiant -1, bord net (sans fondu) sauf CLIP_SQL_FADE.
+  if [[ -n "${CLIP_SQL:-}" ]]; then
+    run_sql "$CLIP_SQL"
+    CLIP_RELATION=-1
+    CLIP_FADE="${CLIP_SQL_FADE:-0}"
+  fi
+
   # * | 00:00 | Optional boundary clip (--clip-relation); without it only creates an empty render_clip
   if [[ -n "$CLIP_RELATION" ]]; then
     echo "$(date +'%Y-%m-%d %H:%M:%S')  [INFO]    - Clip render tables to boundary relation $CLIP_RELATION (fade ${CLIP_FADE} m$([[ "$CLIP_LINE" == "true" ]] && echo ", boundary line"))..."

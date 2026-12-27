@@ -70,6 +70,18 @@ CALQUES = {
         WHERE class = 'entrance' AND subclass IS DISTINCT FROM 'parking_entrance'"""),
 }
 
+# Découpe de la zone (public.render_clip, vide sans découpe) : rien n'est affiché hors du contour.
+DANS_LA_ZONE = """SELECT s.* FROM ({sql}) AS s
+    WHERE NOT EXISTS (SELECT 1 FROM public.render_clip)
+       OR EXISTS (SELECT 1 FROM public.render_clip c WHERE ST_Intersects(c.boundary, s.geom))"""
+LIGNES_DANS_LA_ZONE = """SELECT s.ref, s.colour, s.decalage, (ST_Dump(COALESCE(
+        (SELECT ST_Intersection(s.geom, c.boundary) FROM public.render_clip c), s.geom))).geom AS geom
+    FROM ({sql}) AS s"""
+
+
+def decouper(nom: str, sql: str) -> str:
+    return (LIGNES_DANS_LA_ZONE if nom == "lignes" else DANS_LA_ZONE).format(sql=sql)
+
 pg = " ".join(f"{key}={os.environ.get(var, default)}" for key, var, default in (
     ("host", "PGHOST", "localhost"), ("port", "PGPORT", "5433"),
     ("dbname", "PGDATABASE", "strassenraumkarte"), ("user", "PGUSER", "postgres")))
@@ -82,7 +94,7 @@ target = ogr.GetDriverByName("PMTiles").CreateDataSource(path, options=["MINZOOM
 mercator = osr.SpatialReference()
 mercator.ImportFromEPSG(3857)
 for name, (kind, sql) in CALQUES.items():
-    rows = source.ExecuteSQL(sql)
+    rows = source.ExecuteSQL(decouper(name, sql))
     layer = target.CreateLayer(name, mercator, kind)
     definition = rows.GetLayerDefn()
     for i in range(definition.GetFieldCount()):

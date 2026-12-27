@@ -1,7 +1,10 @@
 name: rendu de Nancy
-# Rendu des tuiles de Nancy (commune 54395, zooms 15 à 20) avec les données de l'Overpass
-# overpass.osm.simonpct.fr (repli sur Geofabrik s'il ne répond pas), une étape par phase de
-# scripts/nancy.sh dans l'image docker/Dockerfile.
+# Rendu des tuiles de la métropole du Grand Nancy (ou de Nancy seule), zooms 15 à 20, avec les données de l'Overpass
+# overpass.osm.simonpct.fr (repli sur Geofabrik s'il ne répond pas), avec les phases de scripts/nancy.sh
+# dans l'image docker/Dockerfile. Trois jobs :
+#   preparer   données, état, SQL, comparaison, puis copie de la base
+#   tuiles     rendu QGIS réparti sur plusieurs machines, chacune sa part des métatuiles
+#   assembler  réunion des tuiles, PMTiles, envoi
 # Chaque lundi, et à la demande : Actions > « rendu de Nancy » > Run workflow.
 # Rendu INCRÉMENTAL : l'état du rendu précédent (copie des tables préparées + nancy.pmtiles) est lu dans R2 ;
 # seules les tuiles touchées par des changements sont rendues, puis fusionnées avec les anciennes.
@@ -13,6 +16,11 @@ on:
     - cron: "17 3 * * 1"   # chaque lundi à 03:17 UTC
   workflow_dispatch:
     inputs:
+      zone:
+        description: "Zone rendue"
+        type: choice
+        options: [metropole, nancy]
+        default: metropole
       publier:
         description: "Envoyer nancy.pmtiles dans R2 (en plus de R2_ENABLED)"
         type: boolean
@@ -26,53 +34,149 @@ on:
         description: "Rendu complet (sinon : seulement ce qui a changé depuis le dernier rendu, si un état existe)"
         type: boolean
         default: false
+      runners:
+        description: "Machines de rendu au plus (une pour environ 12 000 tuiles)"
+        type: string
+        default: "8"
       jobs:
-        description: "Processus de rendu en parallèle (4 vCPU et 16 Go sur un dépôt public)"
+        description: "Processus de rendu par machine (4 vCPU et 16 Go sur un dépôt public)"
         type: string
         default: "3"
 permissions:
   contents: read
 concurrency:
-  group: render-nancy
+  group: render-nancy-${{ github.ref }}
 env:
   # hors de main : essai, rien n'est envoyé dans R2
   PUBLIER: ${{ github.ref == 'refs/heads/main' && (inputs.publier || vars.R2_ENABLED == 'true') }}
+  ZONE: ${{ inputs.zone || 'metropole' }}
   SOURCE: ${{ inputs.source || 'overpass' }}
+  RUNNERS: ${{ inputs.runners || '8' }}
   JOBS: ${{ inputs.jobs || '3' }}
   COMPLET: ${{ inputs.complet && '1' || '' }}
 jobs:
-  render:
+  preparer:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 350
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+      total: ${{ steps.parts.outputs.total }}
     steps:
       - uses: actions/checkout@v7
+      - name: Libérer de la place sur le disque
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Construire l'image
         run: docker build -t osm-nancy docker
       - name: Préparer le dossier de travail
         run: mkdir -p "$RUNNER_TEMP/work" && docker volume create pgdata
-      - name: "1. Données : tuiles de la commune et données OSM du jour"
-        run: docker run --rm -e SOURCE -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy donnees
+      - name: "1. Données : contour, tuiles de la zone et données OSM du jour"
+        run: docker run --rm -e SOURCE -e ZONE -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy donnees
       - name: "2. État : rendu précédent (PMTiles et tables de rendu)"
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: docker run --rm -e COMPLET -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy etat
+        run: docker run --rm -e ZONE -e COMPLET -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy etat
       - name: "3. SQL : import PostGIS et préparation"
-        run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy sql
-      - name: "4. Changements : comparaison avec le rendu précédent"
-        run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy diff
-      - name: "5. Tuiles : rendu QGIS (complet ou seulement ce qui a changé)"
-        run: docker run --rm --shm-size=1g -e JOBS -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy tuiles
-      - name: "6. PMTiles : conversion"
-        run: docker run --rm -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy pmtiles
-      - name: "7. Envoi dans R2 (PMTiles puis nouvel état)"
+        run: docker run --rm -e ZONE -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy sql
+      - name: "4. Changements, nouvel état et copie de la base"
+        run: docker run --rm -e ZONE -e RUNNERS -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy diff figer exporter
+      - name: Répartition
+        id: parts
+        run: |
+          n=$(cat "$RUNNER_TEMP/work/nb_parts")
+          echo "total=$n" >> "$GITHUB_OUTPUT"
+          echo "parts=[$(seq -s, 1 "$n")]" >> "$GITHUB_OUTPUT"
+      - name: Fichiers pour le rendu
+        uses: actions/upload-artifact@v7
+        with:
+          name: rendu-base
+          path: |
+            ${{ runner.temp }}/work/base.dump
+            ${{ runner.temp }}/work/commune.txt
+            ${{ runner.temp }}/work/tuiles.txt
+            ${{ runner.temp }}/work/tuiles_changees.txt
+            ${{ runner.temp }}/work/mode
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - name: Fichiers pour l'assemblage
+        uses: actions/upload-artifact@v7
+        with:
+          name: rendu-assemblage
+          # base.pmtiles n'existe qu'en incrémental
+          path: |
+            ${{ runner.temp }}/work/base.pmtiles
+            ${{ runner.temp }}/work/commune.txt
+            ${{ runner.temp }}/work/tuiles.txt
+            ${{ runner.temp }}/work/mode
+            ${{ runner.temp }}/work/osm_timestamp
+            ${{ runner.temp }}/work/etat.json
+            ${{ runner.temp }}/work/etat.sql.gz
+            ${{ runner.temp }}/work/nancy-calques.pmtiles
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  tuiles:
+    needs: preparer
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      matrix:
+        part: ${{ fromJSON(needs.preparer.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Libérer de la place sur le disque
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Construire l'image
+        run: docker build -t osm-nancy docker
+      - uses: actions/download-artifact@v8
+        with:
+          name: rendu-base
+          path: ${{ runner.temp }}/work
+      - name: Restaurer la base et rendre la part ${{ matrix.part }}
+        env:
+          PART: ${{ matrix.part }}/${{ needs.preparer.outputs.total }}
+        run: |
+          docker run --rm --shm-size=1g -e ZONE -e JOBS -e PART -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy importer rendre
+          tar -C "$RUNNER_TEMP/work" -cf "$RUNNER_TEMP/part-${{ matrix.part }}.tar" rendu
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rendu-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part-${{ matrix.part }}.tar
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  assembler:
+    needs: [preparer, tuiles]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Construire l'image
+        run: docker build -t osm-nancy docker
+      - uses: actions/download-artifact@v8
+        with:
+          name: rendu-assemblage
+          path: ${{ runner.temp }}/work
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rendu-part-*
+          path: ${{ runner.temp }}/parts
+          merge-multiple: true
+      - name: "5. Réunir les tuiles et convertir en PMTiles"
+        run: |
+          for f in "$RUNNER_TEMP"/parts/part-*.tar; do tar -C "$RUNNER_TEMP/work" -xf "$f"; done
+          docker run --rm -e ZONE -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy assembler pmtiles
+      - name: "6. Envoi dans R2 (PMTiles puis nouvel état)"
         if: env.PUBLIER == 'true'
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: docker run --rm -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work -v pgdata:/var/lib/postgresql osm-nancy envoi
+        run: docker run --rm -e ZONE -e R2_ACCOUNT_ID -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$GITHUB_WORKSPACE":/repo -v "$RUNNER_TEMP/work":/work osm-nancy envoi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -83,3 +187,4 @@ jobs:
             ${{ runner.temp }}/work/nancy-calques.pmtiles
           retention-days: 3
           if-no-files-found: ignore
+          overwrite: true
