@@ -35,7 +35,8 @@ permissions:
 concurrency:
   group: render-nancy
 env:
-  PUBLIER: ${{ inputs.publier || vars.R2_ENABLED == 'true' }}
+  # hors de main : essai, rien n'est envoyé dans R2
+  PUBLIER: ${{ github.ref == 'refs/heads/main' && (inputs.publier || vars.R2_ENABLED == 'true') }}
   SOURCE: ${{ inputs.source || 'overpass' }}
   JOBS: ${{ inputs.jobs || '3' }}
   COMPLET: ${{ inputs.complet && '1' || '' }}
@@ -75,7 +76,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: nancy-pmtiles
+          # autre nom hors de main : « publier Nancy dans R2 » ne peut pas le reprendre
+          name: ${{ github.ref == 'refs/heads/main' && 'nancy-pmtiles' || 'nancy-pmtiles-essai' }}
           path: |
             ${{ runner.temp }}/work/nancy.pmtiles
             ${{ runner.temp }}/work/nancy-calques.pmtiles

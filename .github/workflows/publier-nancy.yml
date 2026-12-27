@@ -7,6 +7,7 @@ on:
   workflow_run:
     workflows: ["rendu de Nancy"]
     types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       run_id:
@@ -39,7 +40,7 @@ jobs:
         run: |
           id="${{ inputs.run_id || github.event.workflow_run.id }}"
           if [ -z "$id" ]; then
-            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow render-nancy.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow render-nancy.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           fi
           [ -n "$id" ] || { echo "aucun rendu réussi trouvé"; exit 1; }
           echo "run $id"
