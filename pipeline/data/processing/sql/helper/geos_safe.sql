@@ -142,3 +142,23 @@ BEGIN
     END;
 END;
 $$;
+
+-- Union of a geometry collection (ST_UnaryUnion); retried with OverlayNG
+-- snap-rounding on a 1 mm grid. A second failure aborts: there is no neutral
+-- fallback for a union.
+CREATE OR REPLACE FUNCTION geos_safe_union(g geometry)
+RETURNS geometry
+LANGUAGE plpgsql
+STABLE
+STRICT
+PARALLEL UNSAFE
+AS $$
+BEGIN
+    BEGIN
+        RETURN ST_UnaryUnion(g);
+    EXCEPTION WHEN internal_error THEN
+        NULL;
+    END;
+    RETURN ST_UnaryUnion(g, metres(0.001));
+END;
+$$;

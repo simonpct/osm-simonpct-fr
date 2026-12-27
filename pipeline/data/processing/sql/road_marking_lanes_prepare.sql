@@ -23,6 +23,8 @@
 -- the planner picks different join orders there and the order-sensitive stop-line
 -- geometry (temporary junction stop lines → turn-arrow end_offset) changes slightly.
 -- lanes_original (renamed in lanes_offset.sql) still owns lanes_osm_id_lane_index_idx.
+\i 'processing/sql/helper/geos_safe.sql'
+
 DROP INDEX IF EXISTS lanes_osm_id_lane_idx;
 CREATE INDEX lanes_osm_id_lane_idx ON lanes (osm_id, lane_index);
 
@@ -67,7 +69,7 @@ merged AS (
 )
 SELECT
     layer,
-    (ST_Dump(ST_UnaryUnion(ST_Collect(geom)))).geom AS geom
+    (ST_Dump(geos_safe_union(ST_Collect(geom)))).geom AS geom
 FROM merged
 GROUP BY layer;
 
@@ -102,7 +104,7 @@ WITH merged AS (
 )
 SELECT
     layer,
-    (ST_Dump(ST_UnaryUnion(ST_Collect(geom)))).geom AS geom
+    (ST_Dump(geos_safe_union(ST_Collect(geom)))).geom AS geom
 FROM merged
 GROUP BY layer;
 
@@ -133,7 +135,7 @@ WITH merged AS (
 )
 SELECT
     layer,
-    (ST_Dump(ST_UnaryUnion(ST_Collect(geom)))).geom AS geom
+    (ST_Dump(geos_safe_union(ST_Collect(geom)))).geom AS geom
 FROM merged
 GROUP BY layer;
 
@@ -261,7 +263,7 @@ with_road AS (
         ru.union_geom
     FROM with_ref wr
     LEFT JOIN LATERAL (
-        SELECT ST_Union(parts.geom) AS union_geom
+        SELECT geos_safe_union(ST_Collect(parts.geom)) AS union_geom
         FROM (
             SELECT ha.geom
             FROM highway_area ha
@@ -393,7 +395,7 @@ lanes_with_clipping AS (
         lrt.transition,
         lrt.geom AS lane_geom,
         -- Union only clipping polygons that intersect this lane
-        ST_Union(clipping.geom) AS clipping_geom
+        geos_safe_union(ST_Collect(clipping.geom)) AS clipping_geom
     FROM lanes_road_trimmed lrt
     INNER JOIN lanes
       ON lanes.osm_id = lrt.osm_id
@@ -546,7 +548,7 @@ lanes_with_clipping AS (
         lc."offset",
         lc.transition,
         lc.geom AS lane_geom,
-        ST_Union(extra.geom) AS clipping_geom
+        geos_safe_union(ST_Collect(extra.geom)) AS clipping_geom
     FROM lanes_clipped lc
     INNER JOIN lanes l
         ON l.osm_id = lc.osm_id
