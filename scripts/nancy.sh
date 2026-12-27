@@ -71,9 +71,9 @@ telecharger_overpass() {   # $1 = instance ; nœuds, chemins, multipolygones et 
   # requête (« duplicate_query ») tant que la première n'est pas finie. On réessaie donc plusieurs fois,
   # en attendant, et une réponse sans données (page d'erreur en 200) compte comme un échec.
   local essai ok=0 delai=120
-  [ ${#COMMUNE} -ne 9 ] || delai=600
+  [ ${#COMMUNE} -ne 9 ] || delai=300   # à 600, notre Overpass refuse la requête (504)
   for essai in 1 2 3 4 5 6; do
-    # texte différent à chaque essai (sinon « duplicate_query » tant que l'essai précédent tourne) et délai court (120 s pour une commune, 600 s pour une métropole)
+    # texte différent à chaque essai (sinon « duplicate_query » tant que l'essai précédent tourne) et délai court (120 s pour une commune, 300 s pour une métropole)
     q="[out:xml][timeout:$delai];/* essai $essai, $(date +%s) */(node($box);way($box);)->.a;rel(bw.a)[type=multipolygon]->.r;(.a;.r;>>;)->.full;rel(bn.a)[type=route][route~'^(bus|trolleybus)\$']->.t1;rel(bw.a)[type=route][route~'^(bus|trolleybus)\$']->.t2;(.full;.t1;.t2;);out meta;"
     if curl -fS --max-time "$((delai + 180))" -A "osm-simonpct-fr-render (+https://github.com/simonpct/osm-simonpct-fr)" \
          "$url" --data-urlencode "data=$q" -o "$WORK/source.osm" && grep -q '<node ' "$WORK/source.osm"; then ok=1; break; fi
