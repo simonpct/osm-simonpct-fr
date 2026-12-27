@@ -183,20 +183,15 @@ local function highway_is_crossing(highway_value, tags)
         or (highway_value == 'cycleway' and tags.cycleway == 'crossing')
 end
 
--- 4 m default width: zebra or ladder on crossing:markings; zebra on crossing/crossing_ref
--- (only if crossing:markings is missing or "yes", see helper/crossing_marking.sql)
+-- 4 m default width: zebra or ladder on crossing:markings; zebra is also the default of a crossing
+-- without a specified style (missing or "yes", see helper/crossing_marking.sql)
 local function highway_is_zebra_crossing(tags)
     local crossing = tags.crossing
-    local crossing_ref = tags.crossing_ref
     local markings = tags['crossing:markings']
     if markings and markings ~= '' and markings ~= 'yes' then
         return (markings:match('^zebra') or markings:match('^ladder')) and true or false
     end
-    if crossing == 'unmarked' then
-        return false
-    end
-    return (crossing and crossing:match('^zebra'))
-        or (crossing_ref and crossing_ref:match('^zebra'))
+    return crossing ~= 'unmarked' and crossing ~= 'informal' and crossing ~= 'no'
 end
 
 -- marked crossing (rule of helper/crossing_marking.sql, plus crossing=uncontrolled and any

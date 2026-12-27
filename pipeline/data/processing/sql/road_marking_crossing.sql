@@ -57,7 +57,7 @@ CREATE TABLE crossing_filtered AS
 SELECT c.*
 FROM crossing c
 WHERE crossing_has_markings(
-          c."crossing", c."crossing:markings", c."crossing_ref", c."crossing:signals"
+          c."crossing", c."crossing:markings", c."crossing_ref", c."crossing:signals", 'zebra'
       )
    OR c."crossing:buffer_marking" IS NOT NULL;
 
@@ -396,7 +396,8 @@ way_lines_dumped AS (
             COALESCE(wl.eff_crossing, wl.node_crossing),
             COALESCE(wl.eff_crossing_markings, wl.node_crossing_markings),
             COALESCE(wl.eff_crossing_ref, wl.node_crossing_ref),
-            COALESCE(wl.eff_crossing_signals, wl.node_crossing_signals)
+            COALESCE(wl.eff_crossing_signals, wl.node_crossing_signals),
+            crossing_default_style(wl.source_highway)
         ) AS marking_style,
         (d.geom)::geometry(LineString) AS line_geom
     FROM way_lines wl
@@ -461,7 +462,7 @@ SELECT
     cf."crossing:markings" AS eff_crossing_markings,
     cf."crossing_ref" AS eff_crossing_ref,
     crossing_marking_style(
-        cf."crossing", cf."crossing:markings", cf."crossing_ref", cf."crossing:signals"
+        cf."crossing", cf."crossing:markings", cf."crossing_ref", cf."crossing:signals", 'zebra'
     ) AS eff_marking_style,
     NULL::text AS eff_class,
     cf."crossing:buffer_marking" AS eff_buffer_marking,
@@ -472,7 +473,7 @@ CROSS JOIN LATERAL (
     SELECT
         CASE
             WHEN crossing_marking_style(
-                     cf."crossing", cf."crossing:markings", cf."crossing_ref", cf."crossing:signals"
+                     cf."crossing", cf."crossing:markings", cf."crossing_ref", cf."crossing:signals", 'zebra'
                  ) IN ('zebra', 'ladder')
             THEN COALESCE(
                 NULLIF(
@@ -529,7 +530,8 @@ SELECT
         h.width,
         CASE
             WHEN crossing_marking_style(
-                     h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
+                     h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals",
+                     CASE WHEN h.class = 'crossing' THEN crossing_default_style(h.highway) END
                  ) IN ('zebra', 'ladder')
             THEN :'crossing_default_width_zebra'::double precision
             ELSE :'crossing_default_width'::double precision
@@ -541,7 +543,8 @@ SELECT
     h."crossing:markings" AS eff_crossing_markings,
     h."crossing_ref" AS eff_crossing_ref,
     crossing_marking_style(
-        h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
+        h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals",
+        CASE WHEN h.class = 'crossing' THEN crossing_default_style(h.highway) END
     ) AS eff_marking_style,
     h.class AS eff_class,
     NULL::text AS eff_buffer_marking,
@@ -556,7 +559,21 @@ WHERE h.type = 'path'
         AND ST_Intersects(c.geom, h.geom)
   )
   AND crossing_has_markings(
-      h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
+      h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals",
+      CASE WHEN h.class = 'crossing' THEN crossing_default_style(h.highway) END
+  )
+  -- the default style must not override a crossing node explicitly tagged as unmarked
+  AND NOT (
+      h."crossing:markings" IS NULL
+      AND EXISTS (
+          SELECT 1
+          FROM crossing c
+          WHERE c.geom && h.geom
+            AND ST_Intersects(c.geom, h.geom)
+            AND NOT crossing_has_markings(
+                c."crossing", c."crossing:markings", c."crossing_ref", c."crossing:signals", 'zebra'
+            )
+      )
   );
 
 CREATE INDEX crossing_way_only_centerlines_geom_idx

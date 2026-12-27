@@ -127,6 +127,7 @@ segments_with_ref AS (
 segments_aligned AS (
     SELECT
         node_id,
+        ROW_NUMBER() OVER () AS segment_no,
         CASE
             WHEN ABS(ATAN2(
                 SIN(azimuth_forward - ref_azimuth),
@@ -137,15 +138,39 @@ segments_aligned AS (
         END AS azimuth_aligned
     FROM segments_with_ref
 ),
-azimuth_per_node AS (
+-- A side road joining at the node must not tilt the result: count, for each segment, how many
+-- segments run within 30° of it (axis, either sense). When at least two agree (the road going
+-- straight through), only those are averaged; otherwise (bend, fork) all of them are.
+segments_scored AS (
     SELECT
-        node_id,
+        a.node_id,
+        a.azimuth_aligned,
+        COUNT(*) AS agreeing,
+        ARRAY_AGG(b.azimuth_aligned) AS agreeing_azimuths
+    FROM segments_aligned a
+    JOIN segments_aligned b
+      ON b.node_id = a.node_id
+     AND ABS(COS(a.azimuth_aligned - b.azimuth_aligned)) >= COS(RADIANS(30))
+    GROUP BY a.node_id, a.segment_no, a.azimuth_aligned
+),
+azimuth_per_node AS (
+    SELECT DISTINCT ON (s.node_id)
+        s.node_id,
         CASE
-            WHEN COUNT(*) = 1 THEN MAX(azimuth_aligned)
-            ELSE ATAN2(AVG(SIN(azimuth_aligned)), AVG(COS(azimuth_aligned)))
+            WHEN s.agreeing >= 2 THEN (
+                SELECT ATAN2(AVG(SIN(az)), AVG(COS(az))) FROM UNNEST(s.agreeing_azimuths) AS az
+            )
+            ELSE (
+                SELECT CASE
+                    WHEN COUNT(*) = 1 THEN MAX(g.azimuth_aligned)
+                    ELSE ATAN2(AVG(SIN(g.azimuth_aligned)), AVG(COS(g.azimuth_aligned)))
+                END
+                FROM segments_aligned g
+                WHERE g.node_id = s.node_id
+            )
         END AS road_azimuth
-    FROM segments_aligned
-    GROUP BY node_id
+    FROM segments_scored s
+    ORDER BY s.node_id, s.agreeing DESC, s.azimuth_aligned
 )
 SELECT
     inp.node_id,

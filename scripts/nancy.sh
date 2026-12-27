@@ -168,6 +168,12 @@ phase_sql() {
   bancs=$(osmium tags-filter -R "$WORK/source.osm.pbf" n/colour=rainbow -f opl | sed -n 's/^n\([0-9]*\) .*/\1/p' | paste -sd, -)
   ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
       -v ON_ERROR_STOP=1 -v bancs="{$bancs}" -f "$ROOT/scripts/sql/arc_en_ciel.sql" )
+  log "bordures des îlots et chaussée sous les zones interdites peintes"
+  osmium tags-filter "$WORK/source.osm.pbf" a/area:highway=traffic_island -o "$WORK/ilots.osm.pbf" --overwrite
+  osmium export "$WORK/ilots.osm.pbf" --geometry-types=polygon -a type,id -f geojsonseq -x print_record_separator=false \
+    -o "$WORK/ilots.geojsonseq" --overwrite
+  psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
+    -v ON_ERROR_STOP=1 -v fichier="$WORK/ilots.geojsonseq" -f "$ROOT/scripts/sql/ilots.sql"
   python3 "$ROOT/scripts/calques.py" "$WORK/nancy-calques.pmtiles"   # POI, arrêts, entrées : affichés par la page
 }
 phase_diff() {
