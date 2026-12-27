@@ -4,6 +4,17 @@ Site de présentation de projets OpenStreetMap (`public/`) et pipeline de rendu 
 
     python3 -m http.server 8765 -d public
 
+## Signaler un problème de rendu
+
+Sur la carte, « Signaler un problème » capture le rendu et l'orthophoto de la zone affichée et demande une description.
+Le Worker (`src/worker.js`) range les deux images dans R2 (`signalements/<id>/`) et ouvre une issue **publique** avec le
+libellé `signalement` : texte, emprise (ouest, sud, est, nord), liens OSM et JOSM, images.
+
+    gh issue list --label signalement --json number,title,body
+
+Il lui faut le secret `GITHUB_TOKEN` (jeton « fine-grained » limité à ce dépôt, droit « Issues : read and write »),
+à poser une fois, après le premier déploiement du Worker, avec `npx wrangler secret put GITHUB_TOKEN`. Au plus 3 envois par minute et par adresse IP.
+
 ## Tuiles de Nancy (rendu sur GitHub Actions)
 
 Les tuiles de la commune de Nancy (INSEE 54395), zooms 15 à 20 (32 236 tuiles), sont rendues **chaque lundi**
