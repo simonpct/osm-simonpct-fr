@@ -58,7 +58,6 @@ DROP FUNCTION IF EXISTS _path_node_corners(geometry, double precision[], double 
 DROP FUNCTION IF EXISTS _path_cutter(geometry, double precision, double precision, geometry, geometry);
 DROP FUNCTION IF EXISTS _path_safe_difference(geometry, geometry);
 DROP FUNCTION IF EXISTS _path_on_line(geometry, geometry);
-DROP FUNCTION IF EXISTS _path_safe_intersects(geometry, geometry);
 DROP FUNCTION IF EXISTS _path_set_end(geometry, text, geometry);
 DROP FUNCTION IF EXISTS _path_lead_in(geometry, text, geometry, double precision);
 DROP FUNCTION IF EXISTS _path_gore_ring(geometry, geometry);
@@ -601,50 +600,6 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
     BEGIN
         RETURN ST_Relate(ST_ReducePrecision(a, 0.001), ST_ReducePrecision(b, 0.001), '1********');
-    EXCEPTION WHEN OTHERS THEN
-        RETURN FALSE;
-    END;
-END;
-$$;
-
-
--- True if the polygon shares a 1-dimensional overlap with the line. Keeps going on
--- GEOS topology errors (invalid input): retries on a repaired polygon, else FALSE.
--- PARALLEL UNSAFE: the EXCEPTION handlers start subtransactions.
-CREATE FUNCTION _path_on_line(poly geometry, line geometry)
-RETURNS boolean
-LANGUAGE plpgsql
-IMMUTABLE
-PARALLEL UNSAFE
-AS $$
-BEGIN
-    RETURN ST_Relate(poly, line, '1********');
-EXCEPTION WHEN OTHERS THEN
-    BEGIN
-        RETURN ST_Relate(ST_Buffer(ST_MakeValid(poly), 0), line, '1********');
-    EXCEPTION WHEN OTHERS THEN
-        RETURN FALSE;
-    END;
-END;
-$$;
-
-
--- ST_Intersects that survives GEOS topology errors on near-degenerate polygons:
--- retries on grid-snapped, repaired copies and finally falls back to FALSE.
--- PARALLEL UNSAFE: the EXCEPTION handlers start subtransactions.
-CREATE FUNCTION _path_safe_intersects(a geometry, b geometry)
-RETURNS boolean
-LANGUAGE plpgsql
-IMMUTABLE
-PARALLEL UNSAFE
-AS $$
-BEGIN
-    RETURN ST_Intersects(a, b);
-EXCEPTION WHEN OTHERS THEN
-    BEGIN
-        RETURN ST_Intersects(
-            ST_MakeValid(ST_SnapToGrid(a, 0.0001)),
-            ST_MakeValid(ST_SnapToGrid(b, 0.0001)));
     EXCEPTION WHEN OTHERS THEN
         RETURN FALSE;
     END;
@@ -1717,12 +1672,7 @@ SELECT
     row_number() OVER (ORDER BY a.run_id, d.path) AS piece_id,
     a.run_id,
     d.geom,
-    COALESCE(
-        res.line IS NOT NULL
-        AND NOT ST_IsEmpty(res.line)
-        AND _path_on_line(d.geom, res.line),
-        FALSE
-    ) AS on_line
+    _path_on_line(d.geom, res.line) AS on_line
 FROM _path_arm a
 LEFT JOIN LATERAL (
     SELECT ST_Union(x.geom ORDER BY ST_AsEWKB(x.geom)) AS geom
@@ -1779,12 +1729,6 @@ CROSS JOIN LATERAL (
 ) res
 CROSS JOIN LATERAL ST_Dump(res.geom) d
 WHERE ST_Dimension(d.geom) = 2;
-
--- pieces come from polygon differences and can be invalid: repair before predicates
-UPDATE _path_piece
-SET geom = ST_CollectionExtract(ST_MakeValid(geom), 3)
-WHERE NOT ST_IsValid(geom);
-DELETE FROM _path_piece WHERE geom IS NULL OR ST_IsEmpty(geom);
 
 CREATE INDEX _path_piece_run_idx ON _path_piece (run_id);
 ANALYZE _path_piece;
@@ -2085,7 +2029,6 @@ DROP FUNCTION IF EXISTS _path_node_corners(geometry, double precision[], double 
 DROP FUNCTION IF EXISTS _path_cutter(geometry, double precision, double precision, geometry, geometry);
 DROP FUNCTION IF EXISTS _path_safe_difference(geometry, geometry);
 DROP FUNCTION IF EXISTS _path_on_line(geometry, geometry);
-DROP FUNCTION IF EXISTS _path_safe_intersects(geometry, geometry);
 DROP FUNCTION IF EXISTS _path_set_end(geometry, text, geometry);
 DROP FUNCTION IF EXISTS _path_lead_in(geometry, text, geometry, double precision);
 DROP FUNCTION IF EXISTS _path_gore_ring(geometry, geometry);
