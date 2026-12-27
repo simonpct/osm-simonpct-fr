@@ -43,6 +43,9 @@ FILTRES = [
 # amenity=parking hors voirie (souterrain, en ouvrage, en surface) : sinon ils ressortent
 # comme des lignes de stationnement le long des rues
 SUR_RUE = {"lane", "street_side", "on_kerb", "half_on_kerb", "shoulder"}
+# Noms des champs que street_parking.py calcule : un tag OSM du même nom (« distance » sur les
+# bornes kilométriques) créerait un champ texte à leur place, et le calcul échouerait.
+CHAMPS_CALCULES = {"distance", "distance_median", "connecting_angle", "proc_line_angle", "HubName", "HubDist"}
 
 
 def vers_geojson(osm, sortie):
@@ -51,7 +54,7 @@ def vers_geojson(osm, sortie):
     for _, e in ET.iterparse(osm):
         if e.tag not in ("node", "way", "relation"):
             continue
-        tags = {t.get("k"): t.get("v") for t in e.findall("tag")}
+        tags = {t.get("k"): t.get("v") for t in e.findall("tag") if t.get("k") not in CHAMPS_CALCULES}
         if e.tag == "node":
             coords[e.get("id")] = [float(e.get("lon")), float(e.get("lat"))]
         hors_voirie = tags.get("amenity") == "parking" and tags.get("parking") not in SUR_RUE

@@ -118,7 +118,7 @@ r2_pret() {   # configure rclone pour R2 ; échoue sans clés
 }
 empreinte_pipeline() {   # empreinte de pipeline/ (SQL, Lua, style, rendu) et des ajouts de Nancy : si elle change, tout est rendu à nouveau
   git config --global --add safe.directory "$ROOT" 2>/dev/null || true
-  git -C "$ROOT" rev-parse HEAD:pipeline HEAD:scripts/personnaliser.py HEAD:scripts/style HEAD:scripts/sql HEAD:scripts/tuiles_commune.py 2>/dev/null | paste -sd- - || echo inconnue
+  git -C "$ROOT" rev-parse HEAD:pipeline HEAD:scripts/personnaliser.py HEAD:scripts/style HEAD:scripts/sql HEAD:scripts/tuiles_commune.py HEAD:scripts/stationnement.py 2>/dev/null | paste -sd- - || echo inconnue
 }
 reglages() { echo "$COMMUNE/$ZMIN-$ZMAX"; }
 render_diff() { python3 "$ROOT/pipeline/update/render_diff.py" "$@"; }
