@@ -3,7 +3,11 @@
 -- Output: road_marking_way (crossing_edge); dasharray update on all road_marking_way rows
 
 \i 'processing/sql/params/params.sql'
+\i 'processing/sql/helper/geos_safe.sql'
 \i 'processing/sql/helper/line_offset.sql'
+\i 'processing/sql/helper/crossing_marking.sql'
+
+ALTER TABLE highway ADD COLUMN IF NOT EXISTS "crossing:signals" text;
 
 ----------------------------------------------------------------------
 -- 2b) crossing_edge from centerline-derived crossing lanes (class=crossing)
@@ -55,10 +59,8 @@ WITH lane_base AS (
           h.type = 'path'
           AND (
               h.class = 'crossing'
-              OR h."crossing" IN ('traffic_signals', 'marked', 'zebra')
-              OR (
-                  h."crossing:markings" IS NOT NULL
-                  AND h."crossing:markings" NOT IN ('no', 'surface')
+              OR crossing_has_markings(
+                  h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
               )
               OR (
                   h."crossing_ref" IS NOT NULL
@@ -309,8 +311,7 @@ WHERE NOT EXISTS (
       AND NOT ST_IsEmpty(rm.geom)
       AND ST_GeometryType(rm.geom) = 'ST_LineString'
       AND rm.geom && s.geom
-      AND ST_Intersects(rm.geom, s.geom)
-      AND ST_Covers(rm.geom, s.geom)
+      AND geos_safe_pred('covers', rm.geom, s.geom)
 )
   AND NOT EXISTS (
     SELECT 1

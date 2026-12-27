@@ -8,62 +8,9 @@
 \i 'processing/sql/road_marking_dedupe.sql'
 \i 'processing/sql/road_marking_text.sql'
 
-CREATE TEMP TABLE render_prepare_tables (table_name text PRIMARY KEY);
-INSERT INTO render_prepare_tables (table_name) VALUES
-    ('highway_area'),
-    ('feature_polygon'),
-    ('feature_way'),
-    ('highway'),
-    ('railway_way'),
-    ('feature_node'),
-    ('landuse'),
-    ('playground_polygon'),
-    ('barrier_node'),
-    ('barrier_polygon'),
-    ('barrier_way'),
-    ('bridge'),
-    ('bridge_shade'),
-    ('platform_area'),
-    ('platform_shade'),
-    ('platform_edge'),
-    ('bus_stop_polygon'),
-    ('bus_stop_way'),
-    ('bus_stop_sign'),
-    ('bus_stop_label'),
-    ('bus_stop_line'),
-    ('highway_steps'),
-    ('highway_oneway'),
-    ('street_parking'),
-    ('street_parking_point'),
-    ('playground_node'),
-    ('playground_way'),
-    ('railway_node'),
-    ('road_marking_node'),
-    ('road_marking_polygon'),
-    ('road_marking_way'),
-    ('separation'),
-    ('tactile_paving'),
-    ('tunnel_entrance'),
-    ('tree'),
-    ('water_body_dissolved'),
-    ('pitch'),
-    ('water_body'),
-    ('building_lines'),
-    ('building_parts_dissolved_height'),
-    ('building_shade'),
-    ('roof_parts'),
-    ('roof_lines'),
-    ('housenumber'),
-    ('label_highway'),
-    ('label_waterway'),
-    ('landscape_node'),
-    ('landscape_way'),
-    ('pitch_markings'),
-    ('place_node'),
-    ('place_polygon'),
-    ('building'),
-    ('waterway_clipped'),
-    ('highway_area_building_passage');
+\i 'processing/sql/helper/render_tables.sql'
+-- tables propres à Nancy
+INSERT INTO render_prepare_tables (table_name) VALUES ('bus_stop_label'), ('bus_stop_line');
 
 DO $$
 DECLARE
@@ -126,6 +73,9 @@ BEGIN
             -- key), so unchanged features keep their drawing order when other
             -- rows are added or removed; otherwise tiles far from any data change
             -- look different after an update (incremental tile updates).
+            -- Row content tie-break as record text (x::text, geometry as hex
+            -- EWKB), not to_jsonb(x)::text: PostGIS casts geometry to jsonb
+            -- via ST_AsGeoJSON, which made this step ~8x slower.
             SELECT EXISTS (
                 SELECT 1
                 FROM pg_attribute a
@@ -145,7 +95,7 @@ BEGIN
                          SELECT x.ctid AS c,
                                 row_number() OVER (
                                     ORDER BY ST_YMax(x.%2$I) DESC NULLS LAST, ST_XMin(x.%2$I),
-                                             ST_AsEWKB(x.%2$I), to_jsonb(x)::text
+                                             ST_AsEWKB(x.%2$I), x::text
                                 ) AS rn
                          FROM public.%1$I x
                      ) s
@@ -155,7 +105,7 @@ BEGIN
             ELSE
                 EXECUTE format(
                     'UPDATE public.%1$I t SET tid = s.rn
-                     FROM (SELECT x.ctid AS c, row_number() OVER (ORDER BY to_jsonb(x)::text) AS rn FROM public.%1$I x) s
+                     FROM (SELECT x.ctid AS c, row_number() OVER (ORDER BY x::text) AS rn FROM public.%1$I x) s
                      WHERE t.ctid = s.c',
                     r.table_name
                 );

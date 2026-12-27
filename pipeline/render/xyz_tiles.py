@@ -27,14 +27,22 @@ With --tile-list only the listed tiles are written (incremental updates): the
 metatiles are the same as in a full render of the bbox (same grid, same render
 extent, so patterns and labels line up with the neighbouring old tiles), but
 only those containing a listed tile are rendered.
+If the database holds a boundary clip (data_preparation.sh --clip-relation,
+table render_clip), only tiles touching boundary + fade are written and a fade
+layer on top blends the map into the background outside the boundary
+(render/map_clip.py), with --clip-line plus a dash-dot boundary line on
+top; --no-clip ignores it.
 Each metatile is rendered in passes of --layer-group layers (bottom first) and
 a final labels pass, which keeps QGIS' per-layer offscreen images from piling
-up for the whole layer stack (see DEFAULT_LAYER_GROUP).
+up for the whole layer stack (see DEFAULT_LAYER_GROUP). Layers with a
+layer-level drop shadow get a pass of their own that renders the shadow at
+reduced resolution (render/shadow_pass.py).
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import atexit
 import ctypes
 import math
@@ -71,11 +79,14 @@ from qgis.core import (  # noqa: E402
     QgsProject,
     QgsRectangle,
     QgsRenderContext,
+    QgsSymbolLayer,
     QgsVectorLayer,
 )
-from qgis.PyQt.QtCore import QSize, qInstallMessageHandler  # noqa: E402
+from qgis.PyQt.QtCore import QSize, Qt, qInstallMessageHandler  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import map_clip  # noqa: E402
+import shadow_pass  # noqa: E402
 from render_control import (  # noqa: E402
     DEFAULT_METATILE_SPEC,
     REDUCED_MANIFEST,
@@ -611,6 +622,94 @@ def localize_shapeburst_layers(layers: Sequence) -> int:
     return clipped
 
 
+# Symbol layers whose pattern starts at the geometry (texture origin, dash
+# phase, marker interval, hatch, gradient box, centroid). QGIS clips every
+# geometry to the render extent before drawing, so with clipping on these
+# patterns shift whenever the metatile or block changes. Shapeburst stays
+# clipped on purpose (localize_shapeburst_layers).
+_PATTERN_SYMBOL_LAYERS = {
+    "RasterFill",
+    "LinePatternFill",
+    "PointPatternFill",
+    "MarkerLine",
+    "HashLine",
+    "GradientFill",
+    "CentroidFill",
+}
+
+
+def _effect_enabled(obj) -> bool:
+    effect = obj.paintEffect() if obj is not None and hasattr(obj, "paintEffect") else None
+    return effect is not None and effect.enabled()
+
+
+def _symbol_has_effect(symbol) -> bool:
+    """A paint effect renders the whole geometry bounding box into an image.
+
+    Unclipped, that is the full feature (a forest at z20: tens of thousands
+    of pixels per side, >12 GB), so such symbols must stay clipped.
+    """
+    if symbol is None:
+        return False
+    for i in range(symbol.symbolLayerCount()):
+        sl = symbol.symbolLayer(i)
+        if sl is None:
+            continue
+        if _effect_enabled(sl):
+            return True
+        sub = sl.subSymbol()
+        if sub is not None and _symbol_has_effect(sub):
+            return True
+    return False
+
+
+def _symbol_has_pattern(symbol) -> bool:
+    if symbol is None:
+        return False
+    for i in range(symbol.symbolLayerCount()):
+        sl = symbol.symbolLayer(i)
+        if sl is None:
+            continue
+        kind = sl.layerType()
+        if kind in _PATTERN_SYMBOL_LAYERS:
+            return True
+        if kind == "SimpleLine":
+            dd = sl.dataDefinedProperties().property(QgsSymbolLayer.PropertyCustomDash)
+            if sl.useCustomDashPattern() or sl.penStyle() != Qt.SolidLine or dd.isActive():
+                return True
+        sub = sl.subSymbol()
+        if sub is not None and _symbol_has_pattern(sub):
+            return True
+    return False
+
+
+def unclip_pattern_symbols(layers: Sequence) -> int:
+    """Turn off clip-to-extent for symbols with geometry-anchored patterns.
+
+    The output then no longer depends on the render extent: a tile looks the
+    same whether it is rendered in a 16x16 metatile or a 2x2 block, which
+    is what adaptive update blocks rely on. Symbols with a paint effect
+    (shadow, glow) stay clipped: the effect would be rendered over the whole
+    unclipped feature. Returns (unclipped, kept clipped because of effects).
+    """
+    n = kept = 0
+    ctx = QgsRenderContext()
+    for layer in layers:
+        renderer = layer.renderer() if hasattr(layer, "renderer") else None
+        if renderer is None:
+            continue
+        renderer_effect = _effect_enabled(renderer)
+        for symbol in renderer.symbols(ctx):
+            if symbol is None or not symbol.clipFeaturesToExtent() or not _symbol_has_pattern(symbol):
+                continue
+            if renderer_effect or _symbol_has_effect(symbol):
+                kept += 1
+                continue
+            symbol.setClipFeaturesToExtent(False)
+            n += 1
+    return n, kept
+
+
 def tune_postgres_layer(layer) -> bool:
     """Apply postgres_render_uri to one layer. Returns True when rewritten."""
     if layer.providerType() != "postgres":
@@ -638,6 +737,101 @@ def collect_visible_layers(project: QgsProject) -> List:
 
 _progress_line_width = 0
 
+# Relative render cost of one core tile per zoom (z20 = 1), measured on the
+# full Berlin rebuild of 2026-12-22 (job-seconds per zoom / core tiles of the
+# rendered metatiles). A low-zoom tile covers far more area and features, so
+# a tile-count ETA is wildly pessimistic while z11-z16 render first. Only the
+# ratios matter: the ETA scales them by the speed observed in the current run.
+ZOOM_COST_WEIGHTS: Dict[int, float] = {
+    11: 85.0,
+    12: 95.0,
+    13: 51.0,
+    14: 27.0,
+    15: 9.7,
+    16: 14.8,
+    17: 3.8,
+    18: 1.34,
+    19: 1.10,
+    20: 1.0,
+}
+
+
+def zoom_cost_weight(z: int) -> float:
+    """Cost weight of one core tile at zoom z; extrapolated outside z11-z20."""
+    lo, hi = min(ZOOM_COST_WEIGHTS), max(ZOOM_COST_WEIGHTS)
+    if z < lo:
+        return ZOOM_COST_WEIGHTS[lo] * 4.0 ** (lo - z)
+    if z > hi:
+        return ZOOM_COST_WEIGHTS[hi]
+    return ZOOM_COST_WEIGHTS[z]
+
+
+def _calibration_render_share(z: int) -> float:
+    """Core share of the render area of the metatiles the weights came from
+    (8x8 up to z17, 16x16 from z18, gutter 1)."""
+    m = 8 if z <= 17 else 16
+    return (m / (m + 2)) ** 2
+
+
+def metatile_work(mt: "MetaTile") -> float:
+    """Expected render cost of a metatile in weighted core tiles.
+
+    Based on the rendered area including the gutter, not on tile_count: a
+    metatile restricted to a few listed or clipped tiles still renders its
+    whole extent, and small blocks pay relatively more for their gutter.
+    """
+    area = mt.render_width_tiles * mt.render_height_tiles
+    return zoom_cost_weight(mt.z) * area * _calibration_render_share(mt.z)
+
+
+# Job-seconds per weighted core tile (= z20 ms/tile·job / 1000), from the same
+# Berlin rebuild. Backtests on earlier logs: this prior alone predicts the
+# total render time within ~10 %, also for incremental updates.
+ETA_PRIOR_JOB_S_PER_UNIT = 0.144
+# Share of the total work after which the measured speed counts as much as
+# the prior. The first completions come late (several slow low-zoom
+# metatiles run at once), so the measured speed alone overshoots badly early.
+ETA_PRIOR_BLEND = 0.25
+
+
+class EtaEstimator:
+    """Remaining render time from zoom-weighted work (metatile_work).
+
+    Blends a prior rate with the rate measured so far; the prior dominates
+    early, the measurement once a good part of the work is done.
+    """
+
+    def __init__(self, total_work: float, start: float) -> None:
+        self.total_work = total_work
+        self.done_work = 0.0
+        self.start = start
+        self.job_seconds = 0.0
+        self.last_t = start
+        self.last_jobs = 0
+
+    def add(self, work: float, now: float, jobs: int) -> None:
+        # The interval up to now is credited with the current job count.
+        jobs = max(1, jobs)
+        self.job_seconds += jobs * max(0.0, now - self.last_t)
+        self.last_t, self.last_jobs = now, jobs
+        self.done_work += work
+
+    def remaining(self, now: float, jobs: int) -> Optional[float]:
+        left = self.total_work - self.done_work
+        if self.total_work <= 0:
+            return None
+        if left <= 0:
+            return 0.0
+        elapsed = max(0.0, now - self.start)
+        job_s = self.job_seconds + self.last_jobs * max(0.0, now - self.last_t)
+        avg_jobs = job_s / elapsed if job_s > 0 and elapsed > 0 else float(max(1, jobs))
+        rate = ETA_PRIOR_JOB_S_PER_UNIT / max(1.0, avg_jobs)
+        if self.done_work > 0 and elapsed > 0:
+            k = ETA_PRIOR_BLEND * self.total_work
+            measured = elapsed / self.done_work
+            rate = (k * rate + self.done_work * measured) / (k + self.done_work)
+        return left * rate
+
 
 def print_progress(
     *,
@@ -649,15 +843,24 @@ def print_progress(
     total_tiles: int,
     elapsed: float,
     jobs: int,
+    eta_s: Optional[float] = None,
 ) -> None:
-    """Overwrite a single progress line via carriage return."""
+    """Overwrite a single progress line via carriage return.
+
+    eta_s comes from EtaEstimator; without it the elapsed time is
+    extrapolated over the plain tile count.
+    """
     global _progress_line_width
     if total_tiles:
         pct = min(100.0, max(0.0, done_tiles * 100.0 / total_tiles))
     else:
         pct = 100.0
     if done_tiles > 0 and done_tiles < total_tiles and elapsed > 0:
-        remaining = format_duration(elapsed * (total_tiles - done_tiles) / done_tiles)
+        if eta_s is not None:
+            left = eta_s
+        else:
+            left = elapsed * (total_tiles - done_tiles) / done_tiles
+        remaining = format_duration(left)
     elif done_tiles >= total_tiles:
         remaining = "0s"
     else:
@@ -789,7 +992,7 @@ def layer_uses_masks(layer) -> bool:
                     settings = labeling.settings(provider)
                     if settings is None:
                         continue
-                    # keep the QgsTextFormat alive: the chained temporary segfaults in PyQt6
+                    # Keep the format alive: mask() points into it, and QGIS 4.4 crashes otherwise.
                     text_format = settings.format()
                     if text_format.mask().enabled():
                         uses = True
@@ -824,8 +1027,10 @@ def render_passes(
     """Render passes as (layers top-first, draw labels, labels only).
 
     Passes run in list order onto the same image: bottom group first, the
-    labels pass last. Falls back to a single job when grouping is off or a
-    layer uses selective masking.
+    labels pass last. Shadow layers (shadow_pass.is_shadow_layer) get a pass
+    of their own; run them with run_render_pass. Falls back to a single job
+    (QGIS draws the effects itself) when grouping is off or a layer uses
+    selective masking.
     """
     global _mask_fallback_logged
     layers = list(layers)
@@ -843,15 +1048,61 @@ def render_passes(
                 + "); rendering each metatile in one job (more memory).",
             )
         return [(layers, draw_labels, False)]
-    bottom_up = layers[::-1]
     passes: List[Tuple[list, bool, bool]] = []
-    for i in range(0, len(bottom_up), layer_group):
-        passes.append((bottom_up[i : i + layer_group][::-1], False, False))
+    group: list = []  # bottom-up
+    for layer in layers[::-1]:
+        if shadow_pass.is_shadow_layer(layer):
+            # own pass, drawn by run_render_pass via shadow_pass
+            if group:
+                passes.append((group[::-1], False, False))
+                group = []
+            passes.append(([layer], False, False))
+            continue
+        group.append(layer)
+        if len(group) >= layer_group:
+            passes.append((group[::-1], False, False))
+            group = []
+    if group:
+        passes.append((group[::-1], False, False))
     if draw_labels:
         labelled = [layer for layer in layers if layer_has_labels(layer)]
         if labelled:
             passes.append((labelled, True, True))
     return passes
+
+
+def run_render_pass(
+    settings: QgsMapSettings,
+    painter: QPainter,
+    *,
+    before_start=None,
+    after_finish=None,
+    wait_events: bool = False,
+) -> None:
+    """Render one pass of render_passes() onto painter.
+
+    A pass holding a single shadow layer is drawn by shadow_pass (the hooks
+    are not called for it, there is no render job)."""
+    pass_layers = settings.layers()
+    if (
+        len(pass_layers) == 1
+        and not settings.testFlag(Qgis.MapSettingsFlag.DrawLabeling)
+        and shadow_pass.is_shadow_layer(pass_layers[0])
+    ):
+        shadow_pass.draw_shadow_layer(painter, settings, pass_layers[0])
+        return
+    job = QgsMapRendererCustomPainterJob(settings, painter)
+    if before_start is not None:
+        before_start(job)
+    job.start()
+    if wait_events:
+        # Queued layerRendered signals are only delivered if the event loop runs.
+        job.waitForFinishedWithEventLoop()
+    else:
+        job.waitForFinished()
+    if after_finish is not None:
+        after_finish(job)
+    del job
 
 
 def _pass_settings(
@@ -892,26 +1143,211 @@ PRESENCE_TIMEOUT_MS = 300
 PRESENCE_MIN_ZOOM = 19
 
 
+# Cell size of the presence grid (EPSG:3857 metres). A metatile is 0.7 km (z20,
+# 16x16 + gutter) to 12 km (z15, 8x8 + gutter) wide, so a cell is a small part
+# of it while Berlin still needs only ~10^5 cells.
+PRESENCE_GRID_CELL_M = 250.0
+# The grid covers the rendered metatiles plus this margin, for symbols that
+# reach in from outside (renderer.modifyRequestExtent). Wider requests fall
+# back to rendering the layer.
+PRESENCE_GRID_MARGIN_M = 1000.0
+
+
 def _quote_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
+
+
+GridKey = Tuple[str, str, str, str]
+
+
+def presence_grid_key(source: str) -> Optional[GridKey]:
+    """(schema, table, geometry column, filter) of a Postgres layer in EPSG:3857."""
+    uri = QgsDataSourceUri(source)
+    if not uri.table() or not uri.geometryColumn():
+        return None
+    try:
+        srid = int(uri.srid()) if uri.srid() else 3857
+    except ValueError:
+        return None
+    if srid != 3857:
+        return None
+    return (uri.schema() or "public", uri.table(), uri.geometryColumn(), uri.sql() or "")
+
+
+def _project_postgres_sources(project_path: str) -> List[str]:
+    """Datasource strings of all Postgres layers in a .qgs/.qgz (no QGIS needed)."""
+    import xml.etree.ElementTree as ET  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+
+    if project_path.lower().endswith(".qgz"):
+        with zipfile.ZipFile(project_path) as zf:
+            name = next(n for n in zf.namelist() if n.lower().endswith(".qgs"))
+            root = ET.fromstring(zf.read(name))
+    else:
+        root = ET.parse(project_path).getroot()
+    sources = []
+    for layer in root.iter("maplayer"):
+        if (layer.findtext("provider") or "") == "postgres":
+            sources.append(layer.findtext("datasource") or "")
+    return sources
+
+
+def metatiles_extent_3857(metas: Sequence[MetaTile]) -> Tuple[float, float, float, float]:
+    rects = [metatile_extent_3857(mt) for mt in metas]
+    return (
+        min(r.xMinimum() for r in rects),
+        min(r.yMinimum() for r in rects),
+        max(r.xMaximum() for r in rects),
+        max(r.yMaximum() for r in rects),
+    )
+
+
+def build_presence_grid(
+    project_path: str,
+    extent_3857: Tuple[float, float, float, float],
+    *,
+    cell: float = PRESENCE_GRID_CELL_M,
+    margin: float = PRESENCE_GRID_MARGIN_M,
+    log_info: bool = False,
+) -> Optional[dict]:
+    """Which layer filters have features in which grid cell.
+
+    One query per table: every feature marks the cells its bounding box
+    touches, with one flag per layer filter on that table. QGIS fetches a
+    feature when its bounding box meets the request extent, so a layer whose
+    filter has no flag in any cell of the (widened) request extent draws
+    nothing there and can be skipped without changing a pixel.
+
+    Returns a picklable dict (sent to the workers) or None if the database is
+    unreachable. Tables whose query fails are left out (their layers render).
+    """
+    try:
+        import psycopg2  # noqa: PLC0415 — optional dependency
+
+        conn = psycopg2.connect(dbname=DB_NAME, user=DB_USER, host=DB_HOST, port=DB_PORT)
+        conn.autocommit = True
+    except Exception as exc:  # noqa: BLE001
+        if log_info:
+            log("WARN", f"Presence grid disabled ({exc}).")
+        return None
+    start = time.time()
+    keys: Dict[GridKey, int] = {}
+    by_table: Dict[Tuple[str, str, str], List[GridKey]] = {}
+    for source in _project_postgres_sources(project_path):
+        key = presence_grid_key(source)
+        if key is None or key in keys:
+            continue
+        keys[key] = -1
+        by_table.setdefault(key[:3], []).append(key)
+    xmin, ymin, xmax, ymax = extent_3857
+    cx0 = math.floor((xmin - margin) / cell)
+    cy0 = math.floor((ymin - margin) / cell)
+    cx1 = math.floor((xmax + margin) / cell)
+    cy1 = math.floor((ymax + margin) / cell)
+    env = (
+        f"ST_MakeEnvelope({cx0 * cell!r}, {cy0 * cell!r}, "
+        f"{(cx1 + 1) * cell!r}, {(cy1 + 1) * cell!r}, 3857)"
+    )
+    cells: Dict[Tuple[int, int], int] = {}
+    bits: Dict[GridKey, int] = {}
+    failed: List[str] = []
+    for (schema, table, geom_col), table_keys in by_table.items():
+        geom = _quote_ident(geom_col)
+        flags = ", ".join(
+            f"bool_or(COALESCE(({k[3]}), false))" if k[3] else "true"
+            for k in table_keys
+        )
+        sql = (
+            f"SELECT cx, cy, {flags} FROM "
+            f"(SELECT * FROM {_quote_ident(schema)}.{_quote_ident(table)} "
+            f"WHERE {geom} && {env}) f "
+            f"CROSS JOIN LATERAL generate_series("
+            f"GREATEST(floor(ST_XMin(f.{geom}) / {cell!r})::int, {cx0}), "
+            f"LEAST(floor(ST_XMax(f.{geom}) / {cell!r})::int, {cx1})) cx "
+            f"CROSS JOIN LATERAL generate_series("
+            f"GREATEST(floor(ST_YMin(f.{geom}) / {cell!r})::int, {cy0}), "
+            f"LEAST(floor(ST_YMax(f.{geom}) / {cell!r})::int, {cy1})) cy "
+            f"GROUP BY cx, cy"
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql)
+                rows = cur.fetchall()
+        except Exception as exc:  # noqa: BLE001
+            failed.append(f"{table} ({str(exc).splitlines()[0]})")
+            continue
+        base = len(bits)
+        for i, k in enumerate(table_keys):
+            bits[k] = base + i
+        for row in rows:
+            mask = 0
+            for i, flag in enumerate(row[2:]):
+                if flag:
+                    mask |= 1 << (base + i)
+            if mask:
+                c = (row[0], row[1])
+                cells[c] = cells.get(c, 0) | mask
+    conn.close()
+    if log_info:
+        log(
+            "INFO",
+            f"Presence grid: {len(bits)} layer filters on {len(by_table) - len(failed)} "
+            f"tables, {len(cells)} non-empty {cell:g} m cells, "
+            f"built in {time.time() - start:.1f}s.",
+        )
+        if failed:
+            log("WARN", "Presence grid skipped tables: " + "; ".join(failed[:5]))
+    return {
+        "cell": cell,
+        "bounds": (cx0, cy0, cx1, cy1),
+        "bits": bits,
+        "cells": cells,
+    }
 
 
 class LayerPresence:
     """Which layers have any feature in a metatile's request extent.
 
-    Most layers are empty in a given z19/z20 metatile (e.g. the copies per
-    OSM "layer" value), yet each still costs a query and a render job
-    (measured: 87 % of layer renders empty, 30 % of render time). One batched
-    EXISTS query per metatile finds the non-empty ones. Each layer's request
-    extent is widened exactly like QGIS does (renderer.modifyRequestExtent,
-    for symbols reaching in from outside), so skipping a layer never drops a
-    pixel QGIS would have drawn. Any problem (no psycopg2, no connection,
-    timeout, unsupported layer) falls back to rendering all layers.
+    Most layers are empty in a given metatile (e.g. the copies per OSM
+    "layer" value), yet each still costs a query and a render job, and layers
+    with opacity or effects a full-size offscreen image (measured: 87 % of
+    layer renders empty, 30 % of render time at z19/z20). Two checks, both
+    using each layer's request extent widened exactly like QGIS does
+    (renderer.modifyRequestExtent, for symbols reaching in from outside), so
+    skipping a layer never drops a pixel QGIS would have drawn:
+
+    - the presence grid (build_presence_grid, built once per run): at every
+      zoom, no database round trip;
+    - from PRESENCE_MIN_ZOOM on, one batched EXISTS query per metatile for
+      the layers the grid kept (exact extent instead of grid cells).
+
+    Any problem (no psycopg2, no connection, timeout, unsupported layer)
+    falls back to rendering the layer.
     """
 
-    def __init__(self, layers: Sequence, *, log_info: bool = False) -> None:
+    def __init__(
+        self, layers: Sequence, *, log_info: bool = False, grid: Optional[dict] = None
+    ) -> None:
         self.conn = None
         self.checks: Dict[str, Tuple[str, str, int]] = {}
+        self.grid = grid
+        self.grid_bits: Dict[str, int] = {}
+        if grid is not None:
+            for layer in layers:
+                if layer.providerType() != "postgres" or not isinstance(layer, QgsVectorLayer):
+                    continue
+                renderer = layer.renderer()
+                if renderer is None or renderer.type() in _DRAWS_WITHOUT_FEATURES:
+                    continue
+                key = presence_grid_key(layer.source())
+                bit = grid["bits"].get(key) if key is not None else None
+                if bit is not None:
+                    self.grid_bits[layer.id()] = bit
+            if log_info:
+                log(
+                    "INFO",
+                    f"Presence grid covers {len(self.grid_bits)} of {len(layers)} layers.",
+                )
         try:
             import psycopg2  # noqa: PLC0415 — optional dependency
 
@@ -950,14 +1386,57 @@ class LayerPresence:
 
     @property
     def enabled(self) -> bool:
-        return self.conn is not None and bool(self.checks)
+        return (self.conn is not None and bool(self.checks)) or bool(self.grid_bits)
 
-    def filter(self, layers: Sequence, settings: QgsMapSettings) -> Optional[list]:
+    @property
+    def has_grid(self) -> bool:
+        return bool(self.grid_bits)
+
+    def _grid_mask(self, rect: QgsRectangle, cache: dict) -> Optional[int]:
+        """OR of all cell masks the rectangle touches; None if outside the grid."""
+        cell = self.grid["cell"]
+        bx0, by0, bx1, by1 = self.grid["bounds"]
+        cx0 = math.floor(rect.xMinimum() / cell)
+        cy0 = math.floor(rect.yMinimum() / cell)
+        cx1 = math.floor(rect.xMaximum() / cell)
+        cy1 = math.floor(rect.yMaximum() / cell)
+        if cx0 < bx0 or cy0 < by0 or cx1 > bx1 or cy1 > by1:
+            return None
+        span = (cx0, cy0, cx1, cy1)
+        mask = cache.get(span)
+        if mask is None:
+            cells = self.grid["cells"]
+            mask = 0
+            for cx in range(cx0, cx1 + 1):
+                for cy in range(cy0, cy1 + 1):
+                    mask |= cells.get((cx, cy), 0)
+            cache[span] = mask
+        return mask
+
+    def filter(
+        self, layers: Sequence, settings: QgsMapSettings, *, query_db: bool = True
+    ) -> Optional[list]:
         """Layers with features (plus all unchecked ones), or None to render all."""
         if not self.enabled:
             return None
         context = QgsRenderContext.fromMapSettings(settings)
         extent = settings.extent()
+        layers = list(layers)
+        if self.grid_bits:
+            cache: dict = {}
+            kept = []
+            for layer in layers:
+                bit = self.grid_bits.get(layer.id())
+                if bit is not None:
+                    rect = QgsRectangle(extent)
+                    layer.renderer().modifyRequestExtent(rect, context)
+                    mask = self._grid_mask(rect, cache)
+                    if mask is not None and not (mask >> bit) & 1:
+                        continue
+                kept.append(layer)
+            layers = kept
+        if not query_db or self.conn is None or not self.checks:
+            return layers
         exprs: List[str] = []
         index: Dict[str, int] = {}
         slots: List[Optional[int]] = []
@@ -980,20 +1459,20 @@ class LayerPresence:
                 exprs.append(expr)
             slots.append(index[expr])
         if not exprs:
-            return None
+            return layers
         try:
             with self.conn.cursor() as cur:
                 cur.execute("SELECT " + ", ".join(exprs))
                 row = cur.fetchone()
         except self._query_canceled:
-            return None
+            return layers
         except Exception:  # noqa: BLE001 — e.g. lost connection: render everything
             try:
                 self.conn.close()
             except Exception:  # noqa: BLE001
                 pass
             self.conn = None
-            return None
+            return layers
         return [layer for layer, slot in zip(layers, slots) if slot is None or row[slot]]
 
 
@@ -1033,7 +1512,8 @@ def render_metatile_image(
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     draw_labels = settings_template.testFlag(Qgis.MapSettingsFlag.DrawLabeling)
     transparent = QColor(0, 0, 0, 0)
-    if presence is not None and mt.z >= PRESENCE_MIN_ZOOM:
+    query_db = mt.z >= PRESENCE_MIN_ZOOM
+    if presence is not None and (query_db or presence.has_grid):
         probe = _pass_settings(
             settings_template,
             layers,
@@ -1044,7 +1524,7 @@ def render_metatile_image(
             draw_labels=draw_labels,
             labels_only=False,
         )
-        present = presence.filter(layers, probe)
+        present = presence.filter(layers, probe, query_db=query_db)
         if present is not None:
             layers = present
     try:
@@ -1063,18 +1543,13 @@ def render_metatile_image(
                 draw_labels=pass_labels,
                 labels_only=labels_only,
             )
-            job = QgsMapRendererCustomPainterJob(settings, painter)
-            if before_start is not None:
-                before_start(job)
-            job.start()
-            if wait_events:
-                # Queued layerRendered signals are only delivered if the event loop runs.
-                job.waitForFinishedWithEventLoop()
-            else:
-                job.waitForFinished()
-            if after_finish is not None:
-                after_finish(job)
-            del job
+            run_render_pass(
+                settings,
+                painter,
+                before_start=before_start,
+                after_finish=after_finish,
+                wait_events=wait_events,
+            )
     finally:
         painter.end()
     return image
@@ -1399,6 +1874,65 @@ class RenderContext:
     base_settings: QgsMapSettings
     crs_3857: QgsCoordinateReferenceSystem
     background: QColor
+    clip: Optional["map_clip.ClipInfo"] = None
+
+
+# Fixed cost of one render job in tile areas (layer setup, queries); keeps
+# the block split from shattering dense areas into many tiny blocks.
+BLOCK_OVERHEAD_TILES = 4.0
+MIN_BLOCK = 2
+
+
+def _block(mt: MetaTile, x0: int, x1: int, y0: int, y1: int, gutter: int,
+           only: FrozenSet[Tuple[int, int]]) -> MetaTile:
+    max_xy = 2**mt.z - 1
+    return MetaTile(
+        mt.z, x0, x1, y0, y1,
+        max(0, x0 - gutter), min(max_xy, x1 + gutter),
+        max(0, y0 - gutter), min(max_xy, y1 + gutter),
+        only,
+    )
+
+
+def adaptive_blocks(mt: MetaTile, gutter: int, min_block: int = MIN_BLOCK) -> List[MetaTile]:
+    """Cover the listed tiles (mt.only) of a metatile with the cheapest blocks.
+
+    Quadtree: a block is rendered as a whole (cost: render area incl. gutter
+    plus BLOCK_OVERHEAD_TILES) or split into quadrants that contain listed
+    tiles, whichever is cheaper. Only listed tiles are written. This needs a
+    style whose rendering does not depend on the render extent (textures with
+    clip_to_extent off), otherwise the tiles differ from their neighbours.
+    """
+    if mt.only is None:
+        return [mt]
+
+    def solve(x0: int, x1: int, y0: int, y1: int, only) -> Tuple[float, List[MetaTile]]:
+        w, h = x1 - x0 + 1, y1 - y0 + 1
+        whole = (w + 2 * gutter) * (h + 2 * gutter) + BLOCK_OVERHEAD_TILES
+        if max(w, h) <= min_block:
+            return whole, [_block(mt, x0, x1, y0, y1, gutter, only)]
+        xm = x0 + (w + 1) // 2 - 1 if w > 1 else x1
+        ym = y0 + (h + 1) // 2 - 1 if h > 1 else y1
+        split_cost, split_blocks = 0.0, []
+        for qx0, qx1 in ((x0, xm), (xm + 1, x1)):
+            for qy0, qy1 in ((y0, ym), (ym + 1, y1)):
+                if qx0 > qx1 or qy0 > qy1:
+                    continue
+                q = frozenset(t for t in only if qx0 <= t[0] <= qx1 and qy0 <= t[1] <= qy1)
+                if q:
+                    c, b = solve(qx0, qx1, qy0, qy1, q)
+                    split_cost += c
+                    split_blocks += b
+        if split_cost < whole:
+            return split_cost, split_blocks
+        return whole, [_block(mt, x0, x1, y0, y1, gutter, only)]
+
+    return solve(mt.x0, mt.x1, mt.y0, mt.y1, mt.only)[1]
+
+
+def load_db_clip() -> Optional["map_clip.ClipInfo"]:
+    """Boundary clip from public.render_clip, or None (no clip set)."""
+    return map_clip.load_clip(DB_NAME, DB_USER, DB_HOST, DB_PORT)
 
 
 def init_render_context(
@@ -1411,8 +1945,15 @@ def init_render_context(
     background: QColor,
     *,
     log_info: bool,
+    clip: Any = "auto",
 ) -> RenderContext:
-    """Load the QGIS project and build MapSettings shared by sequential and worker paths."""
+    """Load the QGIS project and build MapSettings shared by sequential and worker paths.
+
+    clip: "auto" reads the boundary clip from the database, None renders
+    without clip, a ClipInfo (or its dict) uses that clip. With a clip the
+    fade layer is drawn on top of all project layers (with clip.line the
+    dash-dot boundary line above it).
+    """
     QgsApplication.setPrefixPath(os.environ.get("QGIS_PREFIX_PATH", "/usr"), True)
     app = QgsApplication([], False)
     app.initQgis()
@@ -1424,6 +1965,13 @@ def init_render_context(
         raise RuntimeError(f"Failed to read project: {project_path}")
 
     layers = collect_visible_layers(project)
+    unclipped, effect_kept = unclip_pattern_symbols(layers)
+    if log_info and (unclipped or effect_kept):
+        log(
+            "INFO",
+            f"Pattern symbols drawn unclipped, independent of the render extent "
+            f"({unclipped}; {effect_kept} with paint effects stay clipped).",
+        )
     clipped = localize_shapeburst_layers(layers)
     if log_info and clipped:
         log(
@@ -1500,7 +2048,22 @@ def init_render_context(
             "Render CRS EPSG:3857 (direct, no warp); ground metres via @mercator_scale",
         )
 
-    return RenderContext(app, layers, base_settings, crs_3857, background)
+    if clip == "auto":
+        clip = load_db_clip()
+    elif isinstance(clip, dict):
+        clip = map_clip.ClipInfo.from_dict(clip)
+    if clip is not None:
+        fade = map_clip.make_fade_layer(clip, background)
+        project.addMapLayer(fade, False)  # keeps the layer alive
+        layers = [fade] + list(layers)
+        if clip.line:
+            line = map_clip.make_line_layer(clip)
+            project.addMapLayer(line, False)
+            layers = [line] + layers
+        if log_info:
+            log("INFO", f"Boundary clip: {clip.describe()}")
+
+    return RenderContext(app, layers, base_settings, crs_3857, background, clip)
 
 
 _worker: Dict[str, Any] = {}
@@ -1578,6 +2141,7 @@ def _init_worker(cfg: dict) -> None:
         cfg["dpi"],
         background,
         log_info=False,
+        clip=cfg.get("clip"),
     )
     _worker["ctx"] = ctx
     _worker["app"] = ctx.app
@@ -1586,7 +2150,9 @@ def _init_worker(cfg: dict) -> None:
     _worker["quality"] = cfg["quality"]
     _worker["layer_group"] = cfg.get("layer_group", DEFAULT_LAYER_GROUP)
     _worker["presence"] = (
-        LayerPresence(ctx.layers) if cfg.get("skip_empty", True) else None
+        LayerPresence(ctx.layers, grid=cfg.get("presence_grid"))
+        if cfg.get("skip_empty", True)
+        else None
     )
     atexit.register(_worker_atexit)
 
@@ -1819,6 +2385,7 @@ def render_sequential(
     written_total = 0
     total_metas = len(metas)
     tracker = ZoomTracker(expected=expected)
+    eta = EtaEstimator(sum(metatile_work(m) for m in metas), start)
     try:
         for mt in metas:
             written = render_metatile(
@@ -1839,6 +2406,7 @@ def render_sequential(
             done_tiles += mt.tile_count
             done_metas += 1
             now = time.time()
+            eta.add(metatile_work(mt), now, 1)
             finished_z = tracker.add(mt.z, mt.tile_count, now, 1)
             print_progress(
                 zoom=mt.z,
@@ -1849,6 +2417,7 @@ def render_sequential(
                 total_tiles=total_tiles,
                 elapsed=now - start,
                 jobs=1,
+                eta_s=eta.remaining(now, 1),
             )
             if finished_z is not None:
                 tracker.log_if_done(finished_z)
@@ -1898,6 +2467,7 @@ def render_parallel(
     done_metas = 0
     written_total = 0
     tracker = ZoomTracker(expected=expected)
+    eta = EtaEstimator(sum(metatile_work(m) for m in metas), start)
     pending: deque = deque(metas)
     queued = 0  # put on task_queue, "started" not yet received
     workers: list = []
@@ -2059,6 +2629,7 @@ def render_parallel(
         done_metas += 1
         now = time.time()
         jobs_n = max(1, len(_alive_workers(workers)))
+        eta.add(metatile_work(mt) if mt is not None else 0.0, now, jobs_n)
         finished_z = tracker.add(z, tile_count, now, jobs_n)
         print_progress(
             zoom=z,
@@ -2069,6 +2640,7 @@ def render_parallel(
             total_tiles=total_tiles,
             elapsed=now - start,
             jobs=jobs_n,
+            eta_s=eta.remaining(now, jobs_n),
         )
         if finished_z is not None:
             tracker.log_if_done(finished_z)
@@ -2334,12 +2906,28 @@ def run(args: argparse.Namespace) -> int:
             return 1
         full_metas = len(metas)
         metas, outside = restrict_to_tiles(metas, listed, whole=args.whole_metatiles)
+        if args.adaptive_blocks and not args.whole_metatiles:
+            full_count = len(metas)
+            metas = [b for mt in metas for b in adaptive_blocks(mt, args.gutter)]
+            log("INFO", f"Adaptive blocks: {full_count} metatiles → {len(metas)} render blocks")
         total_tiles = sum(mt.tile_count for mt in metas)
         log(
             "INFO",
             f"Tile list: {len(listed)} tile(s) → {total_tiles} in {len(metas)} of "
             f"{full_metas} metatiles"
             + (f"; {outside} outside the bbox/zoom range skipped" if outside else ""),
+        )
+    clip = None if args.no_clip else load_db_clip()
+    if clip is not None:
+        tiles_before, metas_before = total_tiles, len(metas)
+        metas = map_clip.clip_metatiles(
+            metas, clip, lambda mt, only: dataclasses.replace(mt, only=only)
+        )
+        total_tiles = sum(mt.tile_count for mt in metas)
+        log(
+            "INFO",
+            f"Boundary clip ({clip.describe()}): {total_tiles} of {tiles_before} tiles "
+            f"in {len(metas)} of {metas_before} metatiles touch the boundary + fade.",
         )
     reduced = ReducedMetatiles(args.out)
     if args.resume:
@@ -2395,6 +2983,11 @@ def run(args: argparse.Namespace) -> int:
         log("INFO", "Rendering completed in 0s (0 tiles written).")
         return 0
 
+    presence_grid = (
+        build_presence_grid(args.project, metatiles_extent_3857(metas), log_info=True)
+        if args.skip_empty
+        else None
+    )
     worker_cfg = {
         "project": args.project,
         "xmin": xmin,
@@ -2408,6 +3001,8 @@ def run(args: argparse.Namespace) -> int:
         "quality": args.quality,
         "layer_group": args.layer_group,
         "skip_empty": args.skip_empty,
+        "presence_grid": presence_grid,
+        "clip": clip.as_dict() if clip is not None else None,
     }
 
     start = time.time()
@@ -2481,6 +3076,7 @@ def run(args: argparse.Namespace) -> int:
                 args.dpi,
                 background,
                 log_info=True,
+                clip=clip,
             )
             try:
                 written_total = render_sequential(
@@ -2495,7 +3091,7 @@ def run(args: argparse.Namespace) -> int:
                     layer_group=args.layer_group,
                     reduced=reduced,
                     presence=(
-                        LayerPresence(ctx.layers, log_info=True)
+                        LayerPresence(ctx.layers, log_info=True, grid=presence_grid)
                         if args.skip_empty
                         else None
                     ),
@@ -2601,9 +3197,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="skip_empty",
         action="store_false",
         help=(
-            "Render every layer for every metatile. By default one batched "
-            "PostGIS query per metatile skips layers without features in it "
-            "(same output, ~30%% faster at z19/z20)."
+            "Render every layer for every metatile. By default layers without "
+            "features in a metatile are skipped (same output): a presence grid "
+            "built once per run (all zooms, ~15-25%% faster at z15-z18) plus "
+            "one batched PostGIS query per metatile from z19 on."
         ),
     )
     p.add_argument(
@@ -2621,6 +3218,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--adaptive-blocks",
+        action="store_true",
+        help=(
+            "With --tile-list (without --whole-metatiles): render the listed "
+            "tiles of each metatile in the cheapest set of smaller blocks "
+            f"(quadtree, down to {MIN_BLOCK}x{MIN_BLOCK}) instead of the whole metatile."
+        ),
+    )
+    p.add_argument(
         "--tile-list",
         metavar="FILE",
         help=(
@@ -2633,6 +3239,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--inside",
         action="store_true",
         help="Write only tiles whose full extent lies inside the bbox",
+    )
+    p.add_argument(
+        "--no-clip",
+        action="store_true",
+        help=(
+            "Ignore the boundary clip stored in the database (render_clip): "
+            "write all tiles of the bbox, no fade layer"
+        ),
     )
     p.add_argument(
         "--jobs",

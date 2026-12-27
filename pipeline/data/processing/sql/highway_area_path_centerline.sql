@@ -44,6 +44,7 @@
 
 \i 'processing/sql/helper/metres.sql'
 \i 'processing/sql/params/params.sql'
+\i 'processing/sql/helper/geos_safe.sql'
 
 DROP FUNCTION IF EXISTS _path_area_trim_cap(geometry, geometry, geometry, double precision);
 DROP FUNCTION IF EXISTS _path_area_trim_cap(geometry, geometry, geometry);
@@ -578,6 +579,30 @@ EXCEPTION WHEN OTHERS THEN
         RETURN ST_Difference(ST_MakeValid(a), ST_MakeValid(b));
     EXCEPTION WHEN OTHERS THEN
         RETURN a;
+    END;
+END;
+$$;
+
+-- TRUE if polygon a and line b share a 1-dimensional part. Difference output can
+-- contain near-degenerate line parts (nm-length segments) on which GEOS relate
+-- fails with a TopologyException; then retry snapped to a 1 mm grid.
+-- PARALLEL UNSAFE: the EXCEPTION handlers start subtransactions.
+CREATE FUNCTION _path_on_line(a geometry, b geometry)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+PARALLEL UNSAFE
+AS $$
+BEGIN
+    IF a IS NULL OR b IS NULL OR ST_IsEmpty(a) OR ST_IsEmpty(b) THEN
+        RETURN FALSE;
+    END IF;
+    RETURN ST_Relate(a, b, '1********');
+EXCEPTION WHEN OTHERS THEN
+    BEGIN
+        RETURN ST_Relate(ST_ReducePrecision(a, 0.001), ST_ReducePrecision(b, 0.001), '1********');
+    EXCEPTION WHEN OTHERS THEN
+        RETURN FALSE;
     END;
 END;
 $$;
@@ -1326,6 +1351,8 @@ WHERE g.geom IS NOT NULL
 DROP TABLE _path_run;
 ALTER TABLE _path_run_new RENAME TO _path_run;
 ALTER TABLE _path_run ADD PRIMARY KEY (run_id);
+-- lookup by source way in the _path_piece LATERAL (seq scan per arm otherwise)
+CREATE INDEX _path_run_src_raw_id_idx ON _path_run (src_raw_id);
 ANALYZE _path_run;
 
 DROP TABLE IF EXISTS _path_orig_end;
@@ -1791,11 +1818,12 @@ keep AS (
         SELECT ST_Length(c.sl) AS len
     ) l
     CROSS JOIN LATERAL (
-        SELECT ST_Buffer(
+        -- guarded here, not only in WHERE: start > end (or len = 0) raises
+        SELECT CASE WHEN l.len > 2.0 * c.r THEN ST_Buffer(
             ST_LineSubstring(c.sl, c.r / l.len, 1.0 - c.r / l.len),
             c.r,
             'endcap=flat join=mitre mitre_limit=2'
-        ) AS geom
+        ) END AS geom
     ) core
     WHERE l.len > 2.0 * c.r
       AND ST_Area(ST_Intersection(c.geom, core.geom)) >= 0.5 * ST_Area(c.geom)
@@ -1808,7 +1836,7 @@ keep AS (
             AND e.run_id <> c.run_id
             AND o.on_line
             AND o.geom && c.geom
-            AND _path_safe_intersects(o.geom, c.geom)
+            AND geos_safe_pred('intersects', o.geom, c.geom)
       ), 0) <= 0.5 * ST_Area(c.geom)
 )
 DELETE FROM _path_piece p
@@ -1887,8 +1915,8 @@ JOIN building b
  AND b.building IS DISTINCT FROM 'roof'
  AND b."building:part" IS NULL
  AND r.geom && b.geom
- AND ST_Intersects(r.geom, b.geom)
- AND NOT ST_Touches(r.geom, b.geom)
+ -- interiors intersect (= ST_Intersects AND NOT ST_Touches)
+ AND geos_safe_relate(r.geom, b.geom, 'T********')
 WHERE EXISTS (
     SELECT 1
     FROM ST_DumpPoints(r.geom) AS hp
@@ -1956,7 +1984,7 @@ LEFT JOIN LATERAL (
     FROM highway_area ha
     WHERE ha.layer IS NOT DISTINCT FROM o.layer
       AND ha.geom && o.geom
-      AND ST_Intersects(ha.geom, o.geom)
+      AND geos_safe_pred('intersects', ha.geom, o.geom)
       -- cycleway areas overlap footway areas; hierarchy draws them on top
       AND NOT (
           o.highway = 'cycleway'
@@ -1971,21 +1999,21 @@ LEFT JOIN LATERAL (
       AND b.building IS DISTINCT FROM 'roof'
       AND b."building:part" IS NULL
       AND b.geom && o.geom
-      AND ST_Intersects(b.geom, o.geom)
+      AND geos_safe_pred('intersects', b.geom, o.geom)
       -- keep remnants under outlines that already host a building_passage
       AND NOT EXISTS (
           SELECT 1
           FROM highway_area pass
           WHERE pass.tunnel = 'building_passage'
             AND pass.geom && b.geom
-            AND ST_Intersects(pass.geom, b.geom)
+            AND geos_safe_pred('intersects', pass.geom, b.geom)
       )
       AND NOT EXISTS (
           SELECT 1
           FROM _path_out pass
           WHERE pass.tunnel = 'building_passage'
             AND pass.geom && b.geom
-            AND ST_Intersects(pass.geom, b.geom)
+            AND geos_safe_pred('intersects', pass.geom, b.geom)
       )
       -- keep remnants under outlines the source centreline runs through
       AND NOT EXISTS (

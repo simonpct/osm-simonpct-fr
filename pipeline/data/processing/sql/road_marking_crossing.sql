@@ -9,7 +9,9 @@
 -- Parameters: processing/sql/params/params.sql
 
 \i 'processing/sql/params/params.sql'
+\i 'processing/sql/helper/geos_safe.sql'
 \i 'processing/sql/helper/line_offset.sql'
+\i 'processing/sql/helper/crossing_marking.sql'
 
 
 ----------------------------------------------------------------------
@@ -21,6 +23,8 @@
 ALTER TABLE crossing ADD COLUMN IF NOT EXISTS road_azimuth integer;
 ALTER TABLE crossing ADD COLUMN IF NOT EXISTS temporary text;
 ALTER TABLE highway ADD COLUMN IF NOT EXISTS temporary text;
+ALTER TABLE crossing ADD COLUMN IF NOT EXISTS "crossing:signals" text;
+ALTER TABLE highway ADD COLUMN IF NOT EXISTS "crossing:signals" text;
 
 DROP TABLE IF EXISTS _node_road_azimuth_input;
 CREATE TEMP TABLE _node_road_azimuth_input AS
@@ -45,23 +49,17 @@ DROP TABLE IF EXISTS _node_road_azimuth;
 
 
 ----------------------------------------------------------------------
--- §1) Filter crossing nodes
+-- §1) Filter crossing nodes: marked (helper/crossing_marking.sql) or with buffer marking
 ----------------------------------------------------------------------
 
 DROP TABLE IF EXISTS crossing_filtered;
 CREATE TABLE crossing_filtered AS
 SELECT c.*
 FROM crossing c
-WHERE c."crossing" IN ('traffic_signals', 'marked', 'zebra')
-   OR (
-       c."crossing:markings" IS NOT NULL
-       AND c."crossing:markings" NOT IN ('no', 'surface')
-   )
-   OR c."crossing:buffer_marking" IS NOT NULL
-   OR (
-       c."crossing_ref" IS NOT NULL
-       AND c."crossing_ref" NOT IN ('no', 'none')
-   );
+WHERE crossing_has_markings(
+          c."crossing", c."crossing:markings", c."crossing_ref", c."crossing:signals"
+      )
+   OR c."crossing:buffer_marking" IS NOT NULL;
 
 CREATE INDEX crossing_filtered_geom_idx
     ON crossing_filtered USING GIST (geom);
@@ -161,10 +159,8 @@ FROM highway h
 WHERE h.type = 'path'
   AND h.class IS DISTINCT FROM 'crossing'
   AND (
-      h."crossing" IN ('traffic_signals', 'marked', 'zebra')
-      OR (
-          h."crossing:markings" IS NOT NULL
-          AND h."crossing:markings" NOT IN ('no', 'surface')
+      crossing_has_markings(
+          h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
       )
       OR (
           h."crossing_ref" IS NOT NULL
@@ -189,6 +185,7 @@ WITH paths_at_crossing AS (
         c."crossing" AS node_crossing,
         c."crossing:markings" AS node_crossing_markings,
         c."crossing_ref" AS node_crossing_ref,
+        c."crossing:signals" AS node_crossing_signals,
         c."crossing:buffer_marking" AS node_buffer_marking,
         c.temporary AS node_temporary,
         h.osm_id AS path_id,
@@ -200,6 +197,7 @@ WITH paths_at_crossing AS (
         h."crossing" AS path_crossing,
         h."crossing:markings" AS path_crossing_markings,
         h."crossing_ref" AS path_crossing_ref,
+        h."crossing:signals" AS path_crossing_signals,
         h.class AS path_class,
         h.highway AS path_highway,
         h.temporary AS path_temporary
@@ -244,6 +242,7 @@ FROM (
         sp.node_crossing,
         sp.node_crossing_markings,
         sp.node_crossing_ref,
+        sp.node_crossing_signals,
         sp.node_buffer_marking,
         sp.path_id,
         sp.path_osm_type,
@@ -254,6 +253,7 @@ FROM (
         sp.path_crossing,
         sp.path_crossing_markings,
         sp.path_crossing_ref,
+        sp.path_crossing_signals,
         sp.path_class,
         sp.path_highway,
         sp.node_temporary,
@@ -362,6 +362,7 @@ way_lines AS (
         sa.node_crossing,
         sa.node_crossing_markings,
         sa.node_crossing_ref,
+        sa.node_crossing_signals,
         sa.node_buffer_marking,
         CASE
             WHEN sa.path_id = sb.path_id THEN sa.path_geom
@@ -375,6 +376,7 @@ way_lines AS (
         COALESCE(sa.path_crossing, sb.path_crossing) AS eff_crossing,
         COALESCE(sa.path_crossing_markings, sb.path_crossing_markings) AS eff_crossing_markings,
         COALESCE(sa.path_crossing_ref, sb.path_crossing_ref) AS eff_crossing_ref,
+        COALESCE(sa.path_crossing_signals, sb.path_crossing_signals) AS eff_crossing_signals,
         COALESCE(sa.path_class, sb.path_class) AS eff_class,
         COALESCE(sa.path_highway, sb.path_highway) AS source_highway,
         (
@@ -390,6 +392,12 @@ way_lines AS (
 way_lines_dumped AS (
     SELECT
         wl.*,
+        crossing_marking_style(
+            COALESCE(wl.eff_crossing, wl.node_crossing),
+            COALESCE(wl.eff_crossing_markings, wl.node_crossing_markings),
+            COALESCE(wl.eff_crossing_ref, wl.node_crossing_ref),
+            COALESCE(wl.eff_crossing_signals, wl.node_crossing_signals)
+        ) AS marking_style,
         (d.geom)::geometry(LineString) AS line_geom
     FROM way_lines wl
     CROSS JOIN LATERAL ST_Dump(wl.geom) AS d
@@ -406,13 +414,7 @@ SELECT
     wld.osm_id,
     wld.line_geom AS geom,
     CASE
-        WHEN COALESCE(wld.eff_crossing, wld.node_crossing, '') = 'zebra'
-          OR COALESCE(wld.eff_crossing_ref, wld.node_crossing_ref, '') = 'zebra'
-          OR COALESCE(wld.eff_crossing_ref, wld.node_crossing_ref, '') LIKE 'zebra%'
-          OR COALESCE(wld.eff_crossing_markings, wld.node_crossing_markings, '') = 'zebra'
-          OR COALESCE(wld.eff_crossing_markings, wld.node_crossing_markings, '') LIKE 'zebra%'
-          OR COALESCE(wld.eff_crossing_markings, wld.node_crossing_markings, '') = 'ladder'
-          OR COALESCE(wld.eff_crossing_markings, wld.node_crossing_markings, '') LIKE 'ladder%'
+        WHEN wld.marking_style IN ('zebra', 'ladder')
         THEN COALESCE(
             NULLIF(wld.width, :'crossing_default_width'::double precision),
             :'crossing_default_width_zebra'::double precision
@@ -424,6 +426,7 @@ SELECT
     COALESCE(wld.eff_crossing, wld.node_crossing) AS eff_crossing,
     COALESCE(wld.eff_crossing_markings, wld.node_crossing_markings) AS eff_crossing_markings,
     COALESCE(wld.eff_crossing_ref, wld.node_crossing_ref) AS eff_crossing_ref,
+    wld.marking_style AS eff_marking_style,
     wld.eff_class,
     wld.node_buffer_marking AS eff_buffer_marking,
     wld.source_highway,
@@ -457,6 +460,9 @@ SELECT
     cf."crossing" AS eff_crossing,
     cf."crossing:markings" AS eff_crossing_markings,
     cf."crossing_ref" AS eff_crossing_ref,
+    crossing_marking_style(
+        cf."crossing", cf."crossing:markings", cf."crossing_ref", cf."crossing:signals"
+    ) AS eff_marking_style,
     NULL::text AS eff_class,
     cf."crossing:buffer_marking" AS eff_buffer_marking,
     NULL::text AS source_highway,
@@ -465,13 +471,9 @@ FROM crossing_filtered cf
 CROSS JOIN LATERAL (
     SELECT
         CASE
-            WHEN COALESCE(cf."crossing", '') = 'zebra'
-              OR COALESCE(cf."crossing_ref", '') = 'zebra'
-              OR COALESCE(cf."crossing_ref", '') LIKE 'zebra%'
-              OR COALESCE(cf."crossing:markings", '') = 'zebra'
-              OR COALESCE(cf."crossing:markings", '') LIKE 'zebra%'
-              OR COALESCE(cf."crossing:markings", '') = 'ladder'
-              OR COALESCE(cf."crossing:markings", '') LIKE 'ladder%'
+            WHEN crossing_marking_style(
+                     cf."crossing", cf."crossing:markings", cf."crossing_ref", cf."crossing:signals"
+                 ) IN ('zebra', 'ladder')
             THEN COALESCE(
                 NULLIF(
                     (
@@ -526,12 +528,9 @@ SELECT
     COALESCE(
         h.width,
         CASE
-            WHEN COALESCE(h."crossing", '') = 'zebra'
-              OR COALESCE(h."crossing_ref", '') = 'zebra'
-              OR COALESCE(h."crossing:markings", '') = 'zebra'
-              OR COALESCE(h."crossing:markings", '') LIKE 'zebra%'
-              OR COALESCE(h."crossing:markings", '') = 'ladder'
-              OR COALESCE(h."crossing:markings", '') LIKE 'ladder%'
+            WHEN crossing_marking_style(
+                     h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
+                 ) IN ('zebra', 'ladder')
             THEN :'crossing_default_width_zebra'::double precision
             ELSE :'crossing_default_width'::double precision
         END
@@ -541,6 +540,9 @@ SELECT
     h."crossing" AS eff_crossing,
     h."crossing:markings" AS eff_crossing_markings,
     h."crossing_ref" AS eff_crossing_ref,
+    crossing_marking_style(
+        h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
+    ) AS eff_marking_style,
     h.class AS eff_class,
     NULL::text AS eff_buffer_marking,
     h.highway AS source_highway,
@@ -553,16 +555,8 @@ WHERE h.type = 'path'
       WHERE c.geom && h.geom
         AND ST_Intersects(c.geom, h.geom)
   )
-  AND (
-      h."crossing" IN ('traffic_signals', 'marked', 'zebra')
-      OR (
-          h."crossing:markings" IS NOT NULL
-          AND h."crossing:markings" NOT IN ('no', 'surface')
-      )
-      OR (
-          h."crossing_ref" IS NOT NULL
-          AND h."crossing_ref" NOT IN ('no', 'none')
-      )
+  AND crossing_has_markings(
+      h."crossing", h."crossing:markings", h."crossing_ref", h."crossing:signals"
   );
 
 CREATE INDEX crossing_way_only_centerlines_geom_idx
@@ -586,17 +580,10 @@ WITH segments_base AS (
 segments_marked AS (
     SELECT
         s.*,
-        (
-            COALESCE(s.eff_crossing, '') = 'zebra'
-            OR COALESCE(s.eff_crossing_ref, '') = 'zebra'
-            OR COALESCE(s.eff_crossing_markings, '') = 'zebra'
-            OR COALESCE(s.eff_crossing_markings, '') LIKE 'zebra%'
-        ) AS merge_is_zebra,
-        (
-            COALESCE(s.eff_crossing_markings, '') IN ('ladder', 'pictograms')
-            OR COALESCE(s.eff_crossing_markings, '') LIKE 'ladder%'
-            OR COALESCE(s.eff_crossing_markings, '') LIKE 'pictograms%'
-        ) AS merge_is_ladder_pictograms
+        COALESCE(s.eff_marking_style = 'zebra', false) AS merge_is_zebra,
+        COALESCE(s.eff_marking_style IN ('ladder', 'pictograms'), false)
+            AS merge_is_ladder_pictograms,
+        COALESCE(s.eff_marking_style NOT IN ('no', 'surface'), false) AS merge_has_markings
     FROM segments_base s
     WHERE s.geom IS NOT NULL
       AND NOT ST_IsEmpty(s.geom)
@@ -617,54 +604,31 @@ SELECT
     sm.eff_crossing,
     sm.eff_crossing_markings,
     sm.eff_crossing_ref,
+    sm.eff_marking_style,
     sm.eff_class,
     sm.eff_buffer_marking,
     sm.source_highway,
     sm.is_temporary,
     sm.merge_is_zebra,
     sm.merge_is_ladder_pictograms,
+    -- same rule as §6 marking_kind (keep in sync)
     CASE
         WHEN sm.merge_is_zebra OR sm.merge_is_ladder_pictograms THEN 'centerline'::text
-        WHEN sm.eff_buffer_marking IS NOT NULL
-             AND NOT (
-                 sm.merge_is_zebra
-                 OR sm.merge_is_ladder_pictograms
-                 OR sm.eff_crossing IN ('traffic_signals', 'marked', 'zebra')
-                 OR (
-                     sm.eff_crossing_markings IS NOT NULL
-                     AND sm.eff_crossing_markings NOT IN ('no', 'surface')
-                 )
-             )
-        THEN 'side'::text
-        WHEN (
-            sm.eff_crossing IN ('traffic_signals', 'marked', 'zebra')
-            OR (
-                sm.eff_crossing_markings IS NOT NULL
-                AND sm.eff_crossing_markings NOT IN ('no', 'surface')
-            )
-            OR sm.eff_buffer_marking IS NOT NULL
-        )
-        AND NOT EXISTS (
-            SELECT 1
-            FROM _crossing_surface_ids s
-            WHERE s.osm_id = sm.crossing_id
-        )
+        WHEN sm.merge_has_markings
+         AND NOT EXISTS (
+             SELECT 1
+             FROM _crossing_surface_ids s
+             WHERE s.osm_id = sm.crossing_id
+         )
         THEN 'edge'::text
+        WHEN sm.eff_buffer_marking IS NOT NULL THEN 'side'::text
         ELSE NULL::text
     END AS merge_marking_kind,
     CASE
-        WHEN sm.merge_is_zebra THEN 'zebra'::text
-        WHEN COALESCE(sm.eff_crossing_markings, '') LIKE 'ladder%'
-          OR sm.eff_crossing_markings = 'ladder' THEN 'ladder'::text
-        WHEN COALESCE(sm.eff_crossing_markings, '') LIKE 'pictograms%'
-          OR sm.eff_crossing_markings = 'pictograms' THEN 'pictograms'::text
-        WHEN sm.eff_crossing_markings = 'dots' THEN 'dots'::text
-        WHEN sm.eff_crossing_markings = 'dashes' THEN 'dashed'::text
-        WHEN sm.eff_crossing_markings = 'lines' THEN 'solid'::text
-        WHEN sm.eff_crossing_markings = 'lines:paired' THEN 'double_solid'::text
-        -- France : traversée cyclable sans précision = pictogrammes (le tiret est le défaut allemand)
-        WHEN sm.source_highway = 'cycleway' AND sm.eff_crossing IN ('traffic_signals', 'marked') THEN 'pictograms'::text
-        WHEN sm.eff_crossing IN ('traffic_signals', 'marked') THEN 'dashed'::text
+        -- France : traversée cyclable sans style précisé = pictogrammes (le tiret est le défaut allemand)
+        WHEN sm.source_highway = 'cycleway' AND sm.eff_marking_style = 'dashed'
+         AND COALESCE(sm.eff_crossing_markings, '') <> 'dashes' THEN 'pictograms'::text
+        WHEN sm.merge_has_markings THEN sm.eff_marking_style
         ELSE NULL::text
     END AS merge_stroke,
     CASE
@@ -714,7 +678,7 @@ merge_pairs AS (
        -- merge on axis parallelism alone, so ST_UnaryUnion deduplicates them.
        AND (
            (
-               ST_Relate(a.geom, b.geom, '1********')
+               geos_safe_relate(a.geom, b.geom, '1********')
                AND (
                    ST_Equals(ST_StartPoint(a.geom), ST_StartPoint(b.geom))
                 OR ST_Equals(ST_StartPoint(a.geom), ST_EndPoint(b.geom))
@@ -777,6 +741,7 @@ cluster_members AS (
         s.eff_crossing,
         s.eff_crossing_markings,
         s.eff_crossing_ref,
+        s.eff_marking_style,
         s.eff_class,
         s.eff_buffer_marking,
         s.source_highway,
@@ -799,6 +764,7 @@ attr_winners AS (
         eff_crossing,
         eff_crossing_markings,
         eff_crossing_ref,
+        eff_marking_style,
         eff_class,
         eff_buffer_marking,
         source_highway
@@ -812,7 +778,8 @@ attr_winners AS (
 merged_geom AS (
     SELECT
         cluster_id,
-        ST_LineMerge(ST_UnaryUnion(ST_Collect(geom))) AS geom
+        ST_LineMerge(ST_UnaryUnion(ST_Collect(geom))) AS geom,
+        bool_or(is_temporary) AS is_temporary
     FROM cluster_members
     GROUP BY cluster_id
 )
@@ -829,14 +796,13 @@ SELECT
     aw.eff_crossing,
     aw.eff_crossing_markings,
     aw.eff_crossing_ref,
+    aw.eff_marking_style,
     aw.eff_class,
     aw.eff_buffer_marking,
     aw.source_highway,
-    (
-        SELECT bool_or(cm.is_temporary)
-        FROM cluster_members cm
-        WHERE cm.cluster_id = aw.cluster_id
-    ) AS is_temporary
+    -- aggregated in merged_geom (a correlated scalar subquery on the CTE
+    -- would rescan cluster_members per cluster: quadratic on large extents)
+    mg.is_temporary
 FROM attr_winners aw
 INNER JOIN merged_geom mg
   ON mg.cluster_id = aw.cluster_id
@@ -865,6 +831,7 @@ SELECT
     eff_crossing,
     eff_crossing_markings,
     eff_crossing_ref,
+    eff_marking_style,
     eff_class,
     eff_buffer_marking,
     source_highway,
@@ -884,6 +851,7 @@ SELECT
     eff_crossing,
     eff_crossing_markings,
     eff_crossing_ref,
+    eff_marking_style,
     eff_class,
     eff_buffer_marking,
     source_highway,
@@ -1037,65 +1005,37 @@ DROP TABLE IF EXISTS crossing_centerlines_marked;
 CREATE TABLE crossing_centerlines_marked AS
 SELECT
     cce.*,
-    (
-        COALESCE(cce.eff_crossing, '') = 'zebra'
-        OR COALESCE(cce.eff_crossing_ref, '') = 'zebra'
-        OR COALESCE(cce.eff_crossing_markings, '') = 'zebra'
-        OR COALESCE(cce.eff_crossing_markings, '') LIKE 'zebra%'
-    ) AS is_zebra,
-    (
-        COALESCE(cce.eff_crossing_markings, '') IN ('ladder', 'pictograms')
-        OR COALESCE(cce.eff_crossing_markings, '') LIKE 'ladder%'
-        OR COALESCE(cce.eff_crossing_markings, '') LIKE 'pictograms%'
-    ) AS is_ladder_pictograms
+    COALESCE(cce.eff_marking_style = 'zebra', false) AS is_zebra,
+    COALESCE(cce.eff_marking_style IN ('ladder', 'pictograms'), false) AS is_ladder_pictograms,
+    COALESCE(cce.eff_marking_style NOT IN ('no', 'surface'), false) AS has_markings
 FROM crossing_centerlines_extended cce;
 
 DROP TABLE IF EXISTS crossing_centerlines_typed;
 CREATE TABLE crossing_centerlines_typed AS
 SELECT
     ccm.*,
+    -- Marking kind (eff_marking_style from helper/crossing_marking.sql; same rule as §4b):
+    --   centerline  zebra / ladder / pictograms (drawn along the crossing centerline)
+    --   edge        other markings (dashed/solid/... lines on both crossing edges)
+    --   side        unmarked crossing with crossing:buffer_marking only: no crossing lines,
+    --               the buffer areas come from road_marking_buffer_marking.sql
     CASE
         WHEN ccm.is_zebra OR ccm.is_ladder_pictograms THEN 'centerline'::text
-        WHEN ccm.eff_buffer_marking IS NOT NULL
-             AND NOT (
-                 ccm.is_zebra
-                 OR ccm.is_ladder_pictograms
-                 OR ccm.eff_crossing IN ('traffic_signals', 'marked', 'zebra')
-                 OR (
-                     ccm.eff_crossing_markings IS NOT NULL
-                     AND ccm.eff_crossing_markings NOT IN ('no', 'surface')
-                 )
-             )
-        THEN 'side'::text
-        WHEN (
-            ccm.eff_crossing IN ('traffic_signals', 'marked', 'zebra')
-            OR (
-                ccm.eff_crossing_markings IS NOT NULL
-                AND ccm.eff_crossing_markings NOT IN ('no', 'surface')
-            )
-            OR ccm.eff_buffer_marking IS NOT NULL
-        )
-        AND NOT EXISTS (
-            SELECT 1
-            FROM _crossing_surface_ids s
-            WHERE s.osm_id = ccm.crossing_id
-        )
+        WHEN ccm.has_markings
+         AND NOT EXISTS (
+             SELECT 1
+             FROM _crossing_surface_ids s
+             WHERE s.osm_id = ccm.crossing_id
+         )
         THEN 'edge'::text
+        WHEN ccm.eff_buffer_marking IS NOT NULL THEN 'side'::text
         ELSE NULL::text
     END AS marking_kind,
     CASE
-        WHEN ccm.is_zebra THEN 'zebra'::text
-        WHEN COALESCE(ccm.eff_crossing_markings, '') LIKE 'ladder%'
-          OR ccm.eff_crossing_markings = 'ladder' THEN 'ladder'::text
-        WHEN COALESCE(ccm.eff_crossing_markings, '') LIKE 'pictograms%'
-          OR ccm.eff_crossing_markings = 'pictograms' THEN 'pictograms'::text
-        WHEN ccm.eff_crossing_markings = 'dots' THEN 'dots'::text
-        WHEN ccm.eff_crossing_markings = 'dashes' THEN 'dashed'::text
-        WHEN ccm.eff_crossing_markings = 'lines' THEN 'solid'::text
-        WHEN ccm.eff_crossing_markings = 'lines:paired' THEN 'double_solid'::text
-        -- France : traversée cyclable sans précision = pictogrammes (le tiret est le défaut allemand)
-        WHEN ccm.source_highway = 'cycleway' AND ccm.eff_crossing IN ('traffic_signals', 'marked') THEN 'pictograms'::text
-        WHEN ccm.eff_crossing IN ('traffic_signals', 'marked') THEN 'dashed'::text
+        -- France : traversée cyclable sans style précisé = pictogrammes (le tiret est le défaut allemand)
+        WHEN ccm.source_highway = 'cycleway' AND ccm.eff_marking_style = 'dashed'
+         AND COALESCE(ccm.eff_crossing_markings, '') <> 'dashes' THEN 'pictograms'::text
+        WHEN ccm.has_markings THEN ccm.eff_marking_style
         ELSE NULL::text
     END AS stroke_raw,
     CASE
@@ -1137,7 +1077,7 @@ SELECT
     'crossing_edge'::text AS road_marking,
     cct.osm_type,
     cct.osm_id,
-    COALESCE(cct.stroke_raw, 'dashed'::text) AS stroke,
+    cct.stroke_raw AS stroke,
     CASE
         WHEN cct.marking_type = 'bicycle'
         THEN :'wide_stroke_width'::real
@@ -1181,7 +1121,7 @@ SELECT
     'crossing_edge'::text AS road_marking,
     cct.osm_type,
     cct.osm_id,
-    COALESCE(cct.stroke_raw, 'dashed'::text) AS stroke,
+    cct.stroke_raw AS stroke,
     CASE
         WHEN cct.marking_type = 'bicycle'
         THEN :'wide_stroke_width'::real
@@ -1766,7 +1706,7 @@ affected AS (
         FROM crossing_clip_zones_by_crossing z
         WHERE z.layer IS NOT DISTINCT FROM c.layer
           AND z.geom && c.geom
-          AND ST_Intersects(z.geom, c.geom)
+          AND geos_safe_pred('intersects', z.geom, c.geom)
     ) zz
     WHERE zz.zone_geom IS NOT NULL
       AND NOT (c.source = 'crossing_way' AND c.road_marking = 'crossing_edge')
@@ -1781,7 +1721,7 @@ affected AS (
             WHERE z.layer IS NOT DISTINCT FROM c.layer
               AND z.osm_id IS DISTINCT FROM c.osm_id
               AND c.geom && z.geom
-              AND ST_Intersects(c.geom, z.geom)
+              AND geos_safe_pred('intersects', c.geom, z.geom)
               AND (
                   c.type = 'bicycle'
                   OR z.crossing_type IS DISTINCT FROM 'bicycle'
@@ -1811,7 +1751,7 @@ SELECT
     (dp.geom)::geometry(LineString) AS geom,
     a.ctid AS orig_ctid
 FROM affected a
-CROSS JOIN LATERAL ST_Dump(ST_Difference(a.geom, a.zone_geom)) AS dp
+CROSS JOIN LATERAL ST_Dump(geos_safe_difference(a.geom, a.zone_geom)) AS dp
 WHERE a.zone_geom IS NOT NULL
   AND NOT ST_IsEmpty(a.zone_geom)
   AND (dp.geom) IS NOT NULL
@@ -1837,7 +1777,7 @@ USING (
           FROM crossing_clip_zones_by_crossing z
           WHERE z.layer IS NOT DISTINCT FROM c.layer
             AND z.geom && c.geom
-            AND ST_Intersects(c.geom, z.geom)
+            AND geos_safe_pred('intersects', c.geom, z.geom)
       )
       AND NOT EXISTS (
           SELECT 1
@@ -1851,7 +1791,7 @@ USING (
         ON c.layer IS NOT DISTINCT FROM z.layer
        AND z.osm_id IS DISTINCT FROM c.osm_id
        AND c.geom && z.geom
-       AND ST_Intersects(c.geom, z.geom)
+       AND geos_safe_pred('intersects', c.geom, z.geom)
     WHERE c.source = 'crossing_way'
       AND c.road_marking = 'crossing_edge'
       AND (
@@ -1931,7 +1871,7 @@ affected_barred AS (
         FROM crossing_clip_zones_by_crossing z
         WHERE z.layer IS NOT DISTINCT FROM c.layer
           AND z.geom && c.geom
-          AND ST_Intersects(z.geom, c.geom)
+          AND geos_safe_pred('intersects', z.geom, c.geom)
     ) zz
     WHERE zz.zone_geom IS NOT NULL
 ),
@@ -1949,7 +1889,7 @@ affected_surface AS (
             WHERE z.layer IS NOT DISTINCT FROM c.layer
               AND z.osm_id IS DISTINCT FROM c.osm_id
               AND c.geom && z.geom
-              AND ST_Intersects(c.geom, z.geom)
+              AND geos_safe_pred('intersects', c.geom, z.geom)
         ) AS zone_geom
     FROM candidates_surface c
 ),
@@ -1978,7 +1918,7 @@ SELECT
     (dp.geom)::geometry(Polygon) AS geom,
     a.ctid AS orig_ctid
 FROM affected a
-CROSS JOIN LATERAL ST_Dump(ST_Difference(a.geom, a.zone_geom)) AS dp
+CROSS JOIN LATERAL ST_Dump(geos_safe_difference(a.geom, a.zone_geom)) AS dp
 WHERE a.zone_geom IS NOT NULL
   AND NOT ST_IsEmpty(a.zone_geom)
   AND (dp.geom) IS NOT NULL
@@ -2000,7 +1940,7 @@ USING (
           FROM crossing_clip_zones_by_crossing z
           WHERE z.layer IS NOT DISTINCT FROM c.layer
             AND z.geom && c.geom
-            AND ST_Intersects(c.geom, z.geom)
+            AND geos_safe_pred('intersects', c.geom, z.geom)
       )
       AND NOT EXISTS (
           SELECT 1
@@ -2014,7 +1954,7 @@ USING (
         ON c.layer IS NOT DISTINCT FROM z.layer
        AND z.osm_id IS DISTINCT FROM c.osm_id
        AND c.geom && z.geom
-       AND ST_Intersects(c.geom, z.geom)
+       AND geos_safe_pred('intersects', c.geom, z.geom)
     WHERE c.road_marking = 'surface_colour'
       AND NOT EXISTS (
           SELECT 1
@@ -2085,7 +2025,7 @@ WITH affected AS (
         FROM crossing_clip_zones_by_crossing z
         WHERE z.layer IS NOT DISTINCT FROM s.layer
           AND z.geom && s.geom
-          AND ST_Intersects(z.geom, s.geom)
+          AND geos_safe_pred('intersects', z.geom, s.geom)
     ) zz
     WHERE zz.zone_geom IS NOT NULL
 )
@@ -2096,7 +2036,7 @@ SELECT
     (dp.geom)::geometry(LineString) AS geom,
     a.ctid AS orig_ctid
 FROM affected a
-CROSS JOIN LATERAL ST_Dump(ST_Difference(a.geom, a.zone_geom)) AS dp
+CROSS JOIN LATERAL ST_Dump(geos_safe_difference(a.geom, a.zone_geom)) AS dp
 WHERE a.zone_geom IS NOT NULL
   AND NOT ST_IsEmpty(a.zone_geom)
   AND (dp.geom) IS NOT NULL
@@ -2117,7 +2057,7 @@ USING (
         FROM crossing_clip_zones_by_crossing z
         WHERE z.layer IS NOT DISTINCT FROM s2.layer
           AND z.geom && s2.geom
-          AND ST_Intersects(s2.geom, z.geom)
+          AND geos_safe_pred('intersects', s2.geom, z.geom)
     )
       AND NOT EXISTS (
         SELECT 1
@@ -2281,7 +2221,7 @@ affected AS (
             WHERE z.layer IS NOT DISTINCT FROM c.layer
               AND z.osm_id IS DISTINCT FROM c.osm_id
               AND c.geom && z.geom
-              AND ST_Intersects(c.geom, z.geom)
+              AND geos_safe_pred('intersects', c.geom, z.geom)
               AND (
                   c.type = 'bicycle'
                   OR z.crossing_type IS DISTINCT FROM 'bicycle'
@@ -2309,7 +2249,7 @@ SELECT
     (dp.geom)::geometry(LineString) AS geom,
     a.ctid AS orig_ctid
 FROM affected a
-CROSS JOIN LATERAL ST_Dump(ST_Difference(a.geom, a.zone_geom)) AS dp
+CROSS JOIN LATERAL ST_Dump(geos_safe_difference(a.geom, a.zone_geom)) AS dp
 WHERE a.zone_geom IS NOT NULL
   AND NOT ST_IsEmpty(a.zone_geom)
   AND (dp.geom) IS NOT NULL
@@ -2328,7 +2268,7 @@ USING (
         ON c.layer IS NOT DISTINCT FROM z.layer
        AND z.osm_id IS DISTINCT FROM c.osm_id
        AND c.geom && z.geom
-       AND ST_Intersects(c.geom, z.geom)
+       AND geos_safe_pred('intersects', c.geom, z.geom)
     WHERE c.source = 'crossing_way'
       AND c.road_marking = 'crossing_edge'
       AND (
@@ -2389,7 +2329,7 @@ DROP TABLE IF EXISTS _crossing_way_rmw_clip_parts;
 -- §9) Cleanup intermediate tables
 ----------------------------------------------------------------------
 
--- crossing_marking_lines_clipped is still read by road_marking_buffer_marking.sql (dropped there).
+DROP TABLE IF EXISTS crossing_marking_lines_clipped;
 DROP TABLE IF EXISTS crossing_marking_lines_pre_clip;
 DROP TABLE IF EXISTS crossing_clip_zones_by_crossing;
 DROP TABLE IF EXISTS crossing_centerlines_typed;
