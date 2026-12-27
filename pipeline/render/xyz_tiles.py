@@ -675,7 +675,7 @@ def _symbol_has_pattern(symbol) -> bool:
             return True
         if kind == "SimpleLine":
             dd = sl.dataDefinedProperties().property(QgsSymbolLayer.PropertyCustomDash)
-            if sl.useCustomDashPattern() or sl.penStyle() != Qt.SolidLine or dd.isActive():
+            if sl.useCustomDashPattern() or sl.penStyle() != Qt.PenStyle.SolidLine or dd.isActive():
                 return True
         sub = sl.subSymbol()
         if sub is not None and _symbol_has_pattern(sub):

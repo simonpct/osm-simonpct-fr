@@ -8,3 +8,5 @@ __pycache__/
 public/tiles/
 pipeline/style/strassenraumkarte-gare.qgz
 pipeline/data/parking/
+pipeline/style/nancy.qgz
+pipeline/style/nancy.qgs

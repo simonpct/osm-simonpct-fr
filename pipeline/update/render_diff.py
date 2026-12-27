@@ -301,9 +301,9 @@ def cmd_snapshot(args) -> int:
         cur.execute(
             f"""
             INSERT INTO {SCHEMA}.snapshot (area, slot, tbl, geom, minx, miny, maxx, maxy, attrs)
-            SELECT %s, %s, %s, {geom_sql}, to_jsonb(a)
+            SELECT %s, %s, %s, {geom_sql}, to_jsonb(srk_attrs)
             FROM public.{table} t
-            CROSS JOIN LATERAL (SELECT {keep_sql}) a
+            CROSS JOIN LATERAL (SELECT {keep_sql}) srk_attrs
             """,
             (args.area, args.slot, table),
         )

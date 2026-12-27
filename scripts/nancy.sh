@@ -100,9 +100,9 @@ r2_pret() {   # configure rclone pour R2 ; échoue sans clés
          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
          RCLONE_CONFIG_R2_ENDPOINT="https://${R2_ACCOUNT_ID:?R2_ACCOUNT_ID manquant}.r2.cloudflarestorage.com"
 }
-empreinte_pipeline() {   # empreinte de pipeline/ (SQL, Lua, style, rendu) : si elle change, tout est rendu à nouveau
+empreinte_pipeline() {   # empreinte de pipeline/ (SQL, Lua, style, rendu) et des retouches de style : si elle change, tout est rendu à nouveau
   git config --global --add safe.directory "$ROOT" 2>/dev/null || true
-  git -C "$ROOT" rev-parse HEAD:pipeline 2>/dev/null || echo inconnue
+  git -C "$ROOT" rev-parse HEAD:pipeline HEAD:scripts/personnaliser.py HEAD:scripts/style 2>/dev/null | paste -sd- - || echo inconnue
 }
 reglages() { echo "$COMMUNE/$ZMIN-$ZMAX"; }
 render_diff() { python3 "$ROOT/pipeline/update/render_diff.py" "$@"; }
@@ -154,9 +154,11 @@ phase_tuiles() {
   local mode; mode=$(cat "$WORK/mode" 2>/dev/null || echo complet)
   export QT_QPA_PLATFORM=offscreen
   rm -rf "$WORK/tiles" "$WORK/staging"
+  local projet="$ROOT/pipeline/style/nancy.qgz"   # projet d'amont + personnalisations de Nancy (généré)
+  python3 "$ROOT/scripts/personnaliser.py" "$ROOT/pipeline/style/strassenraumkarte.qgz" "$projet"
   if [ "$mode" = complet ]; then
     log "rendu complet : $NB tuiles, zooms $ZMIN-$ZMAX, $JOBS processus"
-    bash "$ROOT/pipeline/render/render_tiles.sh" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
+    bash "$ROOT/pipeline/render/render_tiles.sh" --project "$projet" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
       --tile-list "$WORK/tuiles.txt" --jobs "$JOBS" --out "$WORK/tiles"
     echo "$NB" > "$WORK/n_changees"
   else
@@ -165,7 +167,7 @@ phase_tuiles() {
     echo 0 > "$WORK/n_changees"
     if [ "$n" -gt 0 ]; then
       log "rendu incrémental : $n tuiles touchées (métatuiles entières), $JOBS processus"
-      bash "$ROOT/pipeline/render/render_tiles.sh" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
+      bash "$ROOT/pipeline/render/render_tiles.sh" --project "$projet" --bbox "$BBOX" --zmin "$ZMIN" --zmax "$ZMAX" \
         --tile-list "$WORK/tuiles_changees.txt" --whole-metatiles --jobs "$JOBS" --out "$WORK/staging"
       python3 "$ROOT/scripts/tuiles_outils.py" garder-changees "$WORK/staging" "$WORK/base_tiles"
       python3 "$ROOT/scripts/tuiles_outils.py" restreindre "$WORK/staging" "$WORK/tuiles.txt"   # les métatuiles débordent de la commune

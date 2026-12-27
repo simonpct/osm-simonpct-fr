@@ -32,7 +32,7 @@ La page affiche la date des données du dernier rendu publié (`nancy-maj.json`)
 
 **Rendu incrémental.** Quand un état précédent existe, seules les métatuiles touchées par un changement sont rendues ; les tuiles dont les pixels
 ne changent pas sont écartées, et les autres remplacent les anciennes dans le PMTiles (le reste vient de l'ancien fichier). Le rendu est **complet**
-sans état précédent, si le dossier `pipeline/` (SQL, Lua, style, rendu) ou la commune ou les zooms ont changé depuis, ou si « complet » est coché au lancement manuel.
+sans état précédent, si le dossier `pipeline/` (SQL, Lua, style, rendu), les retouches de style (`scripts/`) ou la commune ou les zooms ont changé depuis, ou si « complet » est coché au lancement manuel.
 Les tuiles proches d'un changement peuvent différer légèrement d'un rendu complet (étiquettes, ombres, découpes) : un rendu complet de temps en temps remet tout à plat.
 
 L'étape 7 s'active avec les secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` et la variable `R2_ENABLED=true`
@@ -47,6 +47,18 @@ Le même script tourne sur n'importe quelle machine Docker :
 
 Réglages par variables d'environnement : `COMMUNE`, `ZMIN`, `ZMAX`, `JOBS` (1 par défaut ; environ 4 Go de mémoire par processus),
 `SOURCE` (`overpass`, `perso` ou `geofabrik`), `OVERPASS_URLS`, `DATA`. Un rendu complet prend environ une heure avec un seul processus (30 minutes avec 3 sur un dépôt public).
+
+## Suivre la Straßenraumkarte (amont)
+
+`pipeline/` est un `git subtree` de https://github.com/osmberlin/strassenraumkarte. Pour le mettre à jour :
+
+    git remote add amont https://github.com/osmberlin/strassenraumkarte.git   # une seule fois
+    git fetch amont
+    git subtree pull --prefix=pipeline amont main --squash
+
+Le projet QGIS d'amont (`pipeline/style/strassenraumkarte.qgz`) n'est pas modifié : en cas de conflit, prendre leur version.
+Les retouches de style de Nancy sont dans `scripts/personnaliser.py` (symboles : `scripts/style/`), qui génère
+`pipeline/style/nancy.qgz` au début de l'étape « tuiles ». Une retouche faite à la souris dans ce fichier généré est perdue.
 
 ## GitHub Actions (`.github/workflows/deploy.yml`)
 
