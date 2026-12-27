@@ -104,9 +104,9 @@ r2_pret() {   # configure rclone pour R2 ; échoue sans clés
          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
          RCLONE_CONFIG_R2_ENDPOINT="https://${R2_ACCOUNT_ID:?R2_ACCOUNT_ID manquant}.r2.cloudflarestorage.com"
 }
-empreinte_pipeline() {   # empreinte de pipeline/ (SQL, Lua, style, rendu) et des retouches de style : si elle change, tout est rendu à nouveau
+empreinte_pipeline() {   # empreinte de pipeline/ (SQL, Lua, style, rendu) et des ajouts de Nancy : si elle change, tout est rendu à nouveau
   git config --global --add safe.directory "$ROOT" 2>/dev/null || true
-  git -C "$ROOT" rev-parse HEAD:pipeline HEAD:scripts/personnaliser.py HEAD:scripts/style 2>/dev/null | paste -sd- - || echo inconnue
+  git -C "$ROOT" rev-parse HEAD:pipeline HEAD:scripts/personnaliser.py HEAD:scripts/style HEAD:scripts/sql 2>/dev/null | paste -sd- - || echo inconnue
 }
 reglages() { echo "$COMMUNE/$ZMIN-$ZMAX"; }
 render_diff() { python3 "$ROOT/pipeline/update/render_diff.py" "$@"; }
@@ -148,6 +148,9 @@ phase_sql() {
     || { cat "$journal"; exit 1; }
   wait "$pid"
   cat "$journal"
+  log "voitures sur les places de stationnement cartographiées"
+  ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
+      -v ON_ERROR_STOP=1 -f "$ROOT/scripts/sql/voitures_parkings.sql" )
   python3 "$ROOT/scripts/calques.py" "$WORK/nancy-calques.pmtiles"   # POI, arrêts, entrées : affichés par la page
 }
 phase_diff() {
