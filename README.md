@@ -18,8 +18,8 @@ Il lui faut le secret `GITHUB_TOKEN` (jeton « fine-grained » limité à ce dé
 ## Tuiles de la métropole du Grand Nancy (rendu sur GitHub Actions)
 
 Les tuiles de la métropole du Grand Nancy (20 communes, zooms 11 à 20, environ 302 000 tuiles) sont rendues **chaque lundi**
-(03:17 UTC) par le workflow `.github/workflows/render-nancy.yml`, et à la demande : onglet Actions,
-« rendu de Nancy », « Run workflow » (choix de la zone, métropole ou Nancy seule, de la source de données, du nombre de machines et de processus de rendu, et de l'envoi dans R2).
+(03:17 UTC) par le workflow `.github/workflows/render-grand-nancy.yml`, et à la demande : onglet Actions,
+« Grand Nancy · rendu de la carte », « Run workflow » (choix de la zone, métropole ou Nancy seule, de la source de données, du nombre de machines et de processus de rendu, et de l'envoi dans R2).
 Le workflow a trois jobs : préparation (étapes 1 à 4, puis copie de la base), rendu réparti sur plusieurs machines
 (une pour environ 12 000 tuiles, 8 au plus, chacune sa part des métatuiles), et assemblage (étapes 6 et 7).
 Une étape par phase de `scripts/nancy.sh`, dans l'image `docker/Dockerfile` (QGIS 4.4, PostGIS, osm2pgsql, pmtiles, rclone) :
@@ -52,7 +52,7 @@ sans état précédent, si le dossier `pipeline/` (SQL, Lua, style, rendu), les 
 Les tuiles proches d'un changement peuvent différer légèrement d'un rendu complet (étiquettes, ombres, découpes) : un rendu complet de temps en temps remet tout à plat.
 
 L'étape 7 s'active avec les secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` et la variable `R2_ENABLED=true`
-(ou en cochant « publier »). Sinon `nancy.pmtiles` reste en artefact 3 jours, et le workflow « publier Nancy dans R2 » peut le reprendre.
+(ou en cochant « publier »). Sinon `nancy.pmtiles` reste en artefact 3 jours, et le workflow « Grand Nancy · publication dans R2 » peut le reprendre.
 Ce dernier se lance seul à la fin d'un rendu réussi et ne renvoie rien si le fichier est déjà en ligne.
 
 Le même script tourne sur n'importe quelle machine Docker :

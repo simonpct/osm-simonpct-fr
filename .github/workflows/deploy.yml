@@ -1,6 +1,6 @@
-name: mise en ligne du site
-# Le rendu des tuiles ne se fait plus ici : il tourne chaque nuit sur GitHub (voir .github/workflows/render-nancy.yml)
-# par le workflow « rendu de Nancy ».
+name: Site · mise en ligne
+# Le rendu des tuiles ne se fait plus ici : il tourne chaque lundi sur GitHub (voir .github/workflows/render-grand-nancy.yml)
+# par le workflow « Grand Nancy · rendu de la carte ».
 on:
   push:
     branches: [main]

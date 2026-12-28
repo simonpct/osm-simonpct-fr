@@ -1,17 +1,17 @@
-name: publier Nancy dans R2
+name: Grand Nancy · publication dans R2
 # Prend nancy.pmtiles (artefact d'un rendu réussi, conservé 3 jours), l'envoie dans R2,
 # et vérifie la taille. Se lance tout seul à la fin d'un rendu réussi (sans rien renvoyer si le rendu
 # a déjà publié lui-même), ou à la main pour reprendre l'artefact d'un ancien run.
-# Ne déploie pas le site : le Worker ne change que si public/ change (workflow « mise en ligne du site »).
+# Ne déploie pas le site : le Worker ne change que si public/ change (workflow « Site · mise en ligne »).
 on:
   workflow_run:
-    workflows: ["rendu de Nancy"]
+    workflows: ["Grand Nancy · rendu de la carte"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Numéro du run « rendu de Nancy » (vide : le dernier réussi)"
+        description: "Numéro du run « Grand Nancy · rendu de la carte » (vide : le dernier réussi)"
         type: string
         default: ""
       artefact:
@@ -22,7 +22,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: publier-nancy
+  group: publier-grand-nancy
 env:
   BUCKET: osm-simonpct-fr-tuiles
   RCLONE_CONFIG_R2_TYPE: s3
@@ -45,7 +45,7 @@ jobs:
         run: |
           id="${{ inputs.run_id || github.event.workflow_run.id }}"
           if [ -z "$id" ]; then
-            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow render-nancy.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow render-grand-nancy.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           fi
           [ -n "$id" ] || { echo "aucun rendu réussi trouvé"; exit 1; }
           echo "run $id"

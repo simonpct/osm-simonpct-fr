@@ -1,16 +1,16 @@
-name: rendu de Nancy
+name: Grand Nancy · rendu de la carte
 # Rendu des tuiles de la métropole du Grand Nancy (ou de Nancy seule), zooms 11 à 20, avec les données de l'Overpass
 # overpass.osm.simonpct.fr (repli sur Geofabrik s'il ne répond pas), avec les phases de scripts/nancy.sh
 # dans l'image docker/Dockerfile. Trois jobs :
 #   preparer   données, état, SQL, comparaison, puis copie de la base
 #   tuiles     rendu QGIS réparti sur plusieurs machines, chacune sa part des métatuiles
 #   assembler  réunion des tuiles, PMTiles, envoi
-# Chaque lundi, et à la demande : Actions > « rendu de Nancy » > Run workflow.
+# Chaque lundi, et à la demande : Actions > « Grand Nancy · rendu de la carte » > Run workflow.
 # Rendu INCRÉMENTAL : l'état du rendu précédent (copie des tables préparées + nancy.pmtiles) est lu dans R2 ;
 # seules les tuiles touchées par des changements sont rendues, puis fusionnées avec les anciennes.
 # Rendu complet automatique sans état, ou si pipeline/ a changé ; ou à la demande (« complet »).
 # L'envoi dans R2 se fait si la variable R2_ENABLED vaut « true » ou si « publier » est coché ;
-# sinon nancy.pmtiles reste en artefact 3 jours (le workflow « publier Nancy dans R2 » peut le reprendre).
+# sinon nancy.pmtiles reste en artefact 3 jours (le workflow « Grand Nancy · publication dans R2 » peut le reprendre).
 on:
   schedule:
     - cron: "17 3 * * 1"   # chaque lundi à 03:17 UTC
@@ -45,7 +45,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: render-nancy-${{ github.ref }}
+  group: render-grand-nancy-${{ github.ref }}
 env:
   # hors de main : essai, rien n'est envoyé dans R2
   PUBLIER: ${{ github.ref == 'refs/heads/main' && (inputs.publier || vars.R2_ENABLED == 'true') }}
@@ -176,7 +176,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          # autre nom hors de main : « publier Nancy dans R2 » ne peut pas le reprendre
+          # autre nom hors de main : « Grand Nancy · publication dans R2 » ne peut pas le reprendre
           name: ${{ github.ref == 'refs/heads/main' && 'nancy-pmtiles' || 'nancy-pmtiles-essai' }}
           path: |
             ${{ runner.temp }}/work/nancy.pmtiles
