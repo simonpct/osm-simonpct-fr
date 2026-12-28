@@ -742,17 +742,19 @@ local function get_lanes(object)
             end
             if not is_standalone_path then
                 -- are there bus/psv lanes from *:lanes schema?
+                -- Nancy : sur une rue à double sens, bus:lanes / psv:lanes sans :forward / :backward
+                -- décrit toute la chaussée (de gauche à droite dans le sens du tracé), pas chaque sens
                 local bus = nil
                 if bus_lanes_dir[dir] and bus_lanes_dir[dir][i] then
                     bus = bus_lanes_dir[dir][i]
-                elseif bus_lanes and bus_lanes[i] then
-                    bus = bus_lanes[i]
+                elseif bus_lanes and (count == lanes_total1 or #bus_lanes == lanes_total1) then
+                    bus = bus_lanes[count == lanes_total1 and i or lane_list_pos]
                 end
                 local psv = nil
                 if psv_lanes_dir[dir] and psv_lanes_dir[dir][i] then
                     psv = psv_lanes_dir[dir][i]
-                elseif psv_lanes and psv_lanes[i] then
-                    psv = psv_lanes[i]
+                elseif psv_lanes and (count == lanes_total1 or #psv_lanes == lanes_total1) then
+                    psv = psv_lanes[count == lanes_total1 and i or lane_list_pos]
                 end
                 if bus == 'designated' or psv == 'designated' then
                     lane_type = "bus"
