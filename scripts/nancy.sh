@@ -168,6 +168,11 @@ phase_sql() {
   bancs=$(osmium tags-filter -R "$WORK/source.osm.pbf" n/colour=rainbow -f opl | sed -n 's/^n\([0-9]*\) .*/\1/p' | paste -sd, -)
   ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
       -v ON_ERROR_STOP=1 -v bancs="{$bancs}" -f "$ROOT/scripts/sql/arc_en_ciel.sql" )
+  log "triangles sur les rampes des plateaux (traffic_calming=table)"
+  local tables
+  tables=$(osmium tags-filter -R "$WORK/source.osm.pbf" w/traffic_calming=table -f opl | sed -n 's/^w\([0-9]*\) .*/\1/p' | paste -sd, -)
+  ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
+      -v ON_ERROR_STOP=1 -v tables="{$tables}" -f "$ROOT/scripts/sql/dents_plateaux.sql" )
   log "bordures des îlots et chaussée sous les zones interdites peintes"
   osmium tags-filter "$WORK/source.osm.pbf" a/area:highway=traffic_island -o "$WORK/ilots.osm.pbf" --overwrite
   osmium export "$WORK/ilots.osm.pbf" --geometry-types=polygon -a type,id -f geojsonseq -x print_record_separator=false \
