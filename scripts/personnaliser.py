@@ -5,7 +5,9 @@ La sortie doit rester à côté de l'entrée (symboles en @project_folder). Post
 Toute retouche du style se fait ici ; une couche ou une règle introuvable arrête le script.
 Les symboles sont dans scripts/style/nancy-symboles.xml.
 """
+import itertools
 import os
+import re
 import sys
 
 from qgis.core import (
@@ -98,6 +100,70 @@ def bancs_arc_en_ciel(project):
         regle(c, "bench").setSymbol(symbole)
 
 
+def composer_fleche(parties, amont):
+    """SVG superposant les flèches d'amont `parties`, alignées sur l'axe de la hampe (milieu de la viewBox)."""
+    calques, boite = [], None
+    for partie in parties:
+        with open(os.path.join(amont, partie + ".svg"), encoding="utf-8") as f:
+            texte = f.read()
+        x, y, largeur, hauteur = map(float, re.search(r'viewBox="([^"]+)"', texte).group(1).split())
+        boite = boite or (x, y, largeur, hauteur)
+        contenu = texte[texte.index(">", texte.index("<svg")) + 1:texte.rindex("</svg>")]
+        calques.append(f'<g transform="translate({boite[0] + boite[2] / 2 - x - largeur / 2:g},0)">{contenu}</g>')
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="500" viewBox="%g %g %g %g">\n' % boite
+            + "\n".join(calques) + "\n</svg>\n")
+
+
+def fleches(project, sortie):
+    """Flèches de voie dont l'amont n'a pas le symbole (QGIS dessinerait un « ? »).
+
+    Toute combinaison présente dans la base est composée à partir des flèches simples ;
+    un dessin fait à la main dans scripts/style/fleches/ passe avant.
+    """
+    base = os.path.dirname(os.path.abspath(sortie))
+    amont = os.path.join(base, "symbols", "traffic_signs", "arrows")
+    dossier = os.path.join(base, "nancy_fleches")
+    os.makedirs(dossier, exist_ok=True)
+    a_la_main = os.path.join(os.path.dirname(SYMBOLES), "fleches")
+    couches_fleches = couches(project, "road_marking_node")
+    valeurs = set()
+    for c in couches_fleches:
+        valeurs |= {v for v in c.uniqueValues(c.fields().indexOf("arrow")) if isinstance(v, str)}
+    ajoutees = {}
+    for valeur in sorted(valeurs):
+        if os.path.exists(os.path.join(amont, valeur + ".svg")):
+            continue
+        dessin = os.path.join(a_la_main, valeur + ".svg")
+        if not os.path.exists(dessin):
+            parties = list(dict.fromkeys(p for p in valeur.split(";") if p not in ("", "none")))
+            # combinée à une autre direction, une flèche de rabattement se dessine comme une flèche « slight »
+            if len(parties) > 1:
+                parties = list(dict.fromkeys(p.replace("merge_to_", "slight_") for p in parties))
+            if not parties or not all(os.path.exists(os.path.join(amont, p + ".svg")) for p in parties):
+                print(f"ATTENTION : pas de symbole pour la flèche « {valeur} »")
+                continue
+            # un dessin d'amont pour les mêmes directions, dans un ordre ou l'autre, vaut mieux qu'une superposition
+            existants = [os.path.join(d, ";".join(o) + ".svg")
+                         for o in itertools.permutations(parties) for d in (amont, a_la_main)]
+            dessin = next((c for c in existants if os.path.exists(c)), None)
+            if dessin is None:
+                dessin = os.path.join(dossier, valeur + ".svg")
+                with open(dessin, "w", encoding="utf-8") as f:
+                    f.write(composer_fleche(parties, amont))
+        ajoutees[valeur] = dessin
+    if not ajoutees:
+        return
+    cas = " ".join("WHEN \"arrow\" = '{}' THEN '{}'".format(v.replace("'", "''"), d.replace("'", "''"))
+                   for v, d in ajoutees.items())
+    for c in couches_fleches:
+        symbole = regle(c, "arrow").symbol().clone()
+        for calque in symbole.symbolLayers():
+            nom = calque.dataDefinedProperties().property(QgsSymbolLayer.Property.Name).expressionString()
+            calque.setDataDefinedProperty(QgsSymbolLayer.Property.Name, QgsProperty.fromExpression(
+                f"CASE {cas} ELSE {nom} END"))
+        regle(c, "arrow").setSymbol(symbole)
+
+
 def revetements_et_quais(project, s):
     for libelle in ("cycleway", "footway", "road", "road_calmed", "service", "sidewalk", "track"):
         symbole_de_regle(project, "highway_area colour", libelle, s[f"sol_{libelle}"])
@@ -157,6 +223,7 @@ def main(entree, sortie):
     symboles = charger_symboles()
     mobilier(project, symboles)
     bancs_arc_en_ciel(project)
+    fleches(project, sortie)
     revetements_et_quais(project, symboles)
     retraits(project)
     inscriptions_au_sol(project)
