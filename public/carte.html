@@ -3,6 +3,7 @@
 <title>Straßenraumkarte · Grand Nancy</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="calques.css">
+<link rel="stylesheet" href="vue.css">
 <style>html,body,#map{height:100%;margin:0}#map{background:#eeeeee}
 #bouton-calques{position:absolute;top:10px;left:10px;z-index:1;width:40px;height:40px;display:grid;place-items:center;border:0;border-radius:8px;background:#1f2a44;color:#fff;box-shadow:0 2px 8px #0004;cursor:pointer}
 #ortho{position:absolute;top:58px;left:10px;z-index:1;width:236px;max-height:calc(100% - 70px);overflow:auto;background:#fff;border-radius:12px;box-shadow:0 6px 24px #0003;font:14px system-ui,sans-serif;color:#1c1f26}
@@ -13,11 +14,13 @@
 /* interrupteurs */
 #ortho input[type=checkbox]{appearance:none;flex:none;width:34px;height:20px;margin:0;border-radius:10px;background:#c9ced8 radial-gradient(circle at 10px 10px,#fff 7px,transparent 8px);cursor:pointer}
 #ortho input[type=checkbox]:checked{background:#1f2a44 radial-gradient(circle at 24px 10px,#fff 7px,transparent 8px)}
-#ortho .ortho{border-top:1px solid #e5e7ec;padding:10px 14px}
-#ortho .ortho label{display:block;margin-bottom:6px}#ortho input[type=range]{display:block;width:100%;margin:0;accent-color:#1f2a44}
 #maj{padding:0 14px 10px;font-size:11px;color:#666}
 #bouton-signaler{position:absolute;left:10px;bottom:10px;z-index:1;border:0;border-radius:8px;background:#1f2a44;color:#fff;padding:10px 14px;font:14px system-ui,sans-serif;box-shadow:0 2px 8px #0004;cursor:pointer}
-@media (max-width:600px){#bouton-signaler{bottom:52px}} /* au-dessus de l’attribution */
+@media (max-width:600px){#bouton-signaler{bottom:58px}} /* au-dessus de l’attribution */
+/* crédits : pastille translucide */
+.maplibregl-ctrl-attrib.maplibregl-ctrl{margin:0 8px 8px;padding:5px 12px;border-radius:14px;background:#ffffffc7;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 1px 6px #0002;font:11px/1.5 system-ui,sans-serif;color:#5a6072}
+.maplibregl-ctrl-attrib.maplibregl-ctrl a{color:#1f2a44;font-weight:500;text-decoration:none}
+.maplibregl-ctrl-attrib.maplibregl-ctrl a:hover{text-decoration:underline}
 #bouton-signaler:disabled{opacity:.6;cursor:wait}
 #signalement{width:min(520px,calc(100% - 32px));box-sizing:border-box;border:0;border-radius:12px;padding:16px;box-shadow:0 6px 24px #0006;font:14px system-ui,sans-serif;color:#1c1f26}
 #signalement::backdrop{background:#0006}
@@ -32,22 +35,22 @@
 #signalement .actions button[type=submit]{background:#1f2a44;color:#fff}
 #signalement button[hidden],#signalement figure[hidden]{display:none}
 #signalement button:disabled{opacity:.6;cursor:wait}</style></head><body><div id="map"></div>
-<button id="bouton-calques" type="button" aria-controls="ortho" aria-expanded="true" aria-label="Calques" title="Calques">
+<button id="bouton-calques" type="button" aria-controls="ortho" aria-expanded="false" aria-label="Calques" title="Calques">
 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8.5 12 14l10-5.5z"/><path d="m2 13 10 5.5L22 13"/></svg></button>
-<div id="ortho"><h1>Calques</h1>
+<div id="ortho" hidden><h1>Calques</h1>
 <fieldset>
-<label>Arrêts et gare<input type="checkbox" data-calques="arrets quais gare" checked></label>
+<label>Arrêts et gare<input type="checkbox" data-calques="arrets quais gare"></label>
 <label>Lignes de transport<input type="checkbox" data-calques="lignes lignes-fond"></label>
-<label>Commerces et services<input type="checkbox" data-calques="poi" checked></label>
+<label>Commerces et services<input type="checkbox" data-calques="poi badges" checked></label>
 <label>Entrées des bâtiments<input type="checkbox" data-calques="entrees" checked></label>
 </fieldset>
-<div class="ortho"><label for="opacite">Orthophoto 2026 : <output id="valeur">0 %</output></label><input id="opacite" type="range" min="0" max="100" value="0" autocomplete="off"></div>
 <div id="maj" hidden></div></div>
 <script src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
 <script type="module">
 import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
 import {ajouterCalques} from './calques.js';
 import {ajouterSignalement} from './signalement.js';
+import {ajouterVue} from './vue.js';
 
 // Métropole du Grand Nancy : une archive PMTiles unique (zooms 11 à 20), régénérée chaque semaine par GitHub Actions
 // et lue par requêtes partielles. Au-delà, les tuiles du zoom 20 sont agrandies.
@@ -59,6 +62,10 @@ const MAJ_JSON = 'https://tuiles.osm.simonpct.fr/nancy-maj.json';
 const ORTHO_WMS = 'https://www.datagrandest.fr/geoserver/grand-nancy/wms?service=WMS&version=1.1.1&request=GetMap'
   + '&layers=GrandNancy_2026_RVB_cog&styles=&srs=EPSG:3857&bbox={bbox-epsg-3857}&width=512&height=512'
   + '&format=image/vnd.jpeg-png&transparent=true';
+
+const ATTRIBUTION_ORTHO = 'orthophoto 2026 © <a href="https://www.datagrandest.fr">Grand Nancy / DataGrandEst</a>';
+const sourceOrtho = {type: 'raster', tiles: [ORTHO_WMS], tileSize: 512, maxzoom: 20,
+  bounds: [6.06189, 48.597264, 6.305354, 48.748772], attribution: ATTRIBUTION_ORTHO};
 
 maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
 
@@ -75,20 +82,18 @@ const map = new maplibregl.Map({
   center: [6.1759, 48.6895], zoom: 17, minZoom: zoomMin - 1, maxZoom: 20,
   maxBounds: [[nancy[0] - margeLon, nancy[1] - margeLat], [nancy[2] + margeLon, nancy[3] + margeLat]],
   dragRotate: false, pitchWithRotate: false, touchPitch: false,
-  attributionControl: {compact: false},
+  attributionControl: {compact: false, customAttribution: ATTRIBUTION_ORTHO},
   style: {
     version: 8,
     sources: {
       nancy: {type: 'raster', url: 'pmtiles://' + NANCY_PMTILES, tileSize: 256, minzoom: zoomMin, maxzoom: 20, bounds: nancy,
         attribution: '<a href="index.html">Mes projets</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · style <a href="https://github.com/osmberlin/strassenraumkarte">Straßenraumkarte</a>'},
-      ortho: {type: 'raster', tiles: [ORTHO_WMS], tileSize: 512, maxzoom: 20,
-        bounds: [6.06189, 48.597264, 6.305354, 48.748772],
-        attribution: 'orthophoto 2026 © <a href="https://www.datagrandest.fr">Grand Nancy / DataGrandEst</a>'}
+      ortho: sourceOrtho
     },
     layers: [
       {id: 'fond', type: 'background', paint: {'background-color': '#eeeeee'}},
       {id: 'nancy', type: 'raster', source: 'nancy'},
-      // Masquée tant que l'opacité est nulle : aucune requête au WMS.
+      // Affichée seulement en vue « Ortho » (vue.js).
       {id: 'ortho', type: 'raster', source: 'ortho', layout: {visibility: 'none'}}
     ]
   }
@@ -96,25 +101,16 @@ const map = new maplibregl.Map({
 map.touchZoomRotate.disableRotation();
 map.keyboard.disableRotation();
 
-// Panneau des calques : replié au départ sur téléphone.
+// Panneau des calques : replié au départ.
 const boutonCalques = document.getElementById('bouton-calques');
 function ouvrirPanneau(ouvert) {
   document.getElementById('ortho').hidden = !ouvert;
   boutonCalques.setAttribute('aria-expanded', ouvert);
 }
 boutonCalques.addEventListener('click', () => ouvrirPanneau(document.getElementById('ortho').hidden));
-ouvrirPanneau(!matchMedia('(max-width: 600px), (max-height: 500px)').matches);
 
-const curseur = document.getElementById('opacite');
-function reglerOrtho() {
-  const v = Number(curseur.value);
-  document.getElementById('valeur').textContent = v + ' %';
-  map.setLayoutProperty('ortho', 'visibility', v ? 'visible' : 'none');
-  map.setPaintProperty('ortho', 'raster-opacity', v / 100);
-}
 map.once('load', () => {
-  curseur.addEventListener('input', reglerOrtho);
-  reglerOrtho();
+  ajouterVue(maplibregl, map, sourceOrtho);
   ajouterCalques(maplibregl, map, CALQUES_PMTILES);
   ajouterSignalement(maplibregl, map, ORTHO_WMS);
 });

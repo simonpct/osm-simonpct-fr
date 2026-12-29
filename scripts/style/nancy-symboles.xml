@@ -40,7 +40,7 @@
      <Option name="properties" type="Map">
       <Option name="name" type="Map">
        <Option name="active" type="bool" value="true"/>
-       <Option name="expression" type="QString" value="@project_folder + '/symbols/amenity/' + if(&quot;class&quot; = 'bicycle_rental', if(&quot;network&quot; = 'vélOstan\'lib', 'velostanlib', 'bicycle_rental'), if(&quot;subclass&quot; LIKE '%cargo_bike%', 'cargo_bike', 'bicycle')) + '.svg'"/>
+       <Option name="expression" type="QString" value="if(&quot;class&quot; = 'bicycle_rental' AND &quot;network&quot; = 'vélOstan\'lib', @project_folder + '/../../scripts/style/velostanlib.svg', @project_folder + '/symbols/amenity/' + if(&quot;class&quot; = 'bicycle_rental', 'bicycle_rental', if(&quot;subclass&quot; LIKE '%cargo_bike%', 'cargo_bike', 'bicycle')) + '.svg')"/>
        <Option name="type" type="int" value="3"/>
       </Option>
       <Option name="offset" type="Map">
@@ -1312,9 +1312,9 @@
     <Option name="dash_pattern_offset_unit" type="QString" value="MM"/>
     <Option name="draw_inside_polygon" type="QString" value="0"/>
     <Option name="joinstyle" type="QString" value="bevel"/>
-    <Option name="line_color" type="QString" value="168,168,164,255,rgb:0.6588235,0.6588235,0.6431373,1"/>
+    <Option name="line_color" type="QString" value="168,168,164,140,rgb:0.6588235,0.6588235,0.6431373,0.5490196"/>
     <Option name="line_style" type="QString" value="solid"/>
-    <Option name="line_width" type="QString" value="1"/>
+    <Option name="line_width" type="QString" value="0.85"/>
     <Option name="line_width_unit" type="QString" value="MapUnit"/>
     <Option name="offset" type="QString" value="-0.5"/>
     <Option name="offset_map_unit_scale" type="QString" value="3x:0,0,0,0,0,0"/>
@@ -1336,7 +1336,7 @@
      <Option name="properties" type="Map">
       <Option name="offset" type="Map">
        <Option name="active" type="bool" value="true"/>
-       <Option name="expression" type="QString" value="@mercator_scale * (CASE&#xa;WHEN &quot;class&quot; = 'kerb' THEN -0.5&#xa;ELSE 0&#xa;END)"/>
+       <Option name="expression" type="QString" value="@mercator_scale * (CASE&#xa;WHEN &quot;class&quot; = 'kerb' THEN -0.3&#xa;ELSE 0&#xa;END)"/>
        <Option name="type" type="int" value="3"/>
       </Option>
       <Option name="outlineWidth" type="Map">
@@ -1386,7 +1386,7 @@
       </Option>
       <Option name="offset" type="Map">
        <Option name="active" type="bool" value="true"/>
-       <Option name="expression" type="QString" value="@mercator_scale * ((CASE WHEN &quot;class&quot; = 'kerb' THEN -0.5 ELSE 0 END) + (-0.26))"/>
+       <Option name="expression" type="QString" value="@mercator_scale * ((CASE WHEN &quot;class&quot; = 'kerb' THEN -0.3 ELSE 0 END) + (-0.15))"/>
        <Option name="type" type="int" value="3"/>
       </Option>
       <Option name="offsetAlongLine" type="Map">
@@ -1410,7 +1410,7 @@
      <Option type="Map">
       <Option name="angle" type="QString" value="0"/>
       <Option name="cap_style" type="QString" value="square"/>
-      <Option name="color" type="QString" value="255,255,255,255,rgb:1,1,1,1"/>
+      <Option name="color" type="QString" value="255,255,255,170,rgb:1,1,1,0.6666667"/>
       <Option name="horizontal_anchor_point" type="QString" value="1"/>
       <Option name="joinstyle" type="QString" value="bevel"/>
       <Option name="name" type="QString" value="circle"/>
@@ -1439,7 +1439,7 @@
         </Option>
         <Option name="size" type="Map">
          <Option name="active" type="bool" value="true"/>
-         <Option name="expression" type="QString" value="@mercator_scale * 0.13"/>
+         <Option name="expression" type="QString" value="@mercator_scale * 0.09"/>
          <Option name="type" type="int" value="3"/>
         </Option>
        </Option>
@@ -1486,7 +1486,7 @@
       </Option>
       <Option name="offset" type="Map">
        <Option name="active" type="bool" value="true"/>
-       <Option name="expression" type="QString" value="@mercator_scale * ((CASE WHEN &quot;class&quot; = 'kerb' THEN -0.5 ELSE 0 END) + (0.0))"/>
+       <Option name="expression" type="QString" value="@mercator_scale * ((CASE WHEN &quot;class&quot; = 'kerb' THEN -0.3 ELSE 0 END) + (0.0))"/>
        <Option name="type" type="int" value="3"/>
       </Option>
       <Option name="offsetAlongLine" type="Map">
@@ -1510,7 +1510,7 @@
      <Option type="Map">
       <Option name="angle" type="QString" value="0"/>
       <Option name="cap_style" type="QString" value="square"/>
-      <Option name="color" type="QString" value="255,255,255,255,rgb:1,1,1,1"/>
+      <Option name="color" type="QString" value="255,255,255,170,rgb:1,1,1,0.6666667"/>
       <Option name="horizontal_anchor_point" type="QString" value="1"/>
       <Option name="joinstyle" type="QString" value="bevel"/>
       <Option name="name" type="QString" value="circle"/>
@@ -1539,7 +1539,7 @@
         </Option>
         <Option name="size" type="Map">
          <Option name="active" type="bool" value="true"/>
-         <Option name="expression" type="QString" value="@mercator_scale * 0.13"/>
+         <Option name="expression" type="QString" value="@mercator_scale * 0.09"/>
          <Option name="type" type="int" value="3"/>
         </Option>
        </Option>
@@ -1586,7 +1586,7 @@
       </Option>
       <Option name="offset" type="Map">
        <Option name="active" type="bool" value="true"/>
-       <Option name="expression" type="QString" value="@mercator_scale * ((CASE WHEN &quot;class&quot; = 'kerb' THEN -0.5 ELSE 0 END) + (0.26))"/>
+       <Option name="expression" type="QString" value="@mercator_scale * ((CASE WHEN &quot;class&quot; = 'kerb' THEN -0.3 ELSE 0 END) + (0.15))"/>
        <Option name="type" type="int" value="3"/>
       </Option>
       <Option name="offsetAlongLine" type="Map">
@@ -1610,7 +1610,7 @@
      <Option type="Map">
       <Option name="angle" type="QString" value="0"/>
       <Option name="cap_style" type="QString" value="square"/>
-      <Option name="color" type="QString" value="255,255,255,255,rgb:1,1,1,1"/>
+      <Option name="color" type="QString" value="255,255,255,170,rgb:1,1,1,0.6666667"/>
       <Option name="horizontal_anchor_point" type="QString" value="1"/>
       <Option name="joinstyle" type="QString" value="bevel"/>
       <Option name="name" type="QString" value="circle"/>
@@ -1639,7 +1639,7 @@
         </Option>
         <Option name="size" type="Map">
          <Option name="active" type="bool" value="true"/>
-         <Option name="expression" type="QString" value="@mercator_scale * 0.13"/>
+         <Option name="expression" type="QString" value="@mercator_scale * 0.09"/>
          <Option name="type" type="int" value="3"/>
         </Option>
        </Option>

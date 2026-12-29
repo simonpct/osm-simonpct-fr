@@ -15,11 +15,51 @@ const POLICE = 'Source Sans 3';
 const RATIO = 2; // images dessinées en double résolution
 const RATIO_ICONE = 3; // marge pour l'agrandissement au survol
 const FONCE = '#1f2a44';
+const ZOOM_BADGES = 19; // zoom MapLibre
+
+async function chargerImage(src) {
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  return image;
+}
+
+// Couleur de chaque catégorie et son pictogramme sans la pastille, pour les badges.
+const BADGES = {};
+async function preparerBadge(nom) {
+  const svg = await (await fetch(`icones/${nom}.svg`)).text();
+  const couleur = /<circle[^>]*fill="([^"]+)"/.exec(svg)?.[1] ?? FONCE;
+  const pictogramme = await chargerImage('data:image/svg+xml,' + encodeURIComponent(svg.replace(/<circle[^>]*\/>/, '')));
+  BADGES[nom] = {couleur, pictogramme};
+}
+
+// Badge à bouts ronds : le pictogramme à gauche, le nom à sa droite.
+function badge(categorie, nom) {
+  const {couleur, pictogramme} = BADGES[categorie];
+  const haut = 20, bord = 1, police = `600 12px "${POLICE}"`;
+  const texte = nom.length > 30 ? nom.slice(0, 29).trimEnd() + '…' : nom;
+  const mesure = new OffscreenCanvas(1, 1).getContext('2d');
+  mesure.font = police;
+  const largeur = Math.ceil(haut + mesure.measureText(texte).width + 8);
+  const c = new OffscreenCanvas((largeur + 2 * bord) * RATIO_ICONE, (haut + 2 * bord) * RATIO_ICONE).getContext('2d');
+  c.scale(RATIO_ICONE, RATIO_ICONE);
+  c.fillStyle = couleur;
+  c.strokeStyle = '#fff';
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.roundRect(bord, bord, largeur, haut, haut / 2);
+  c.fill();
+  c.stroke();
+  c.drawImage(pictogramme, bord, bord, haut, haut);
+  c.fillStyle = '#fff';
+  c.font = police;
+  c.textBaseline = 'middle';
+  c.fillText(texte, bord + haut, bord + haut / 2 + 0.5);
+  return c.getImageData(0, 0, c.canvas.width, c.canvas.height);
+}
 
 async function icone(nom) {
-  const image = new Image();
-  image.src = `icones/${nom}.svg`;
-  await image.decode();
+  const image = await chargerImage(`icones/${nom}.svg`);
   const taille = (nom === 'station' ? 30 : 20) * RATIO_ICONE;
   const toile = new OffscreenCanvas(taille, taille).getContext('2d');
   toile.drawImage(image, 0, 0, taille, taille);
@@ -106,10 +146,19 @@ const LARGEUR = 2.6, ECART = 3.6;
 export async function ajouterCalques(maplibregl, map, url) {
   const police = new FontFace(POLICE, 'url(fonts/SourceSans3-Semibold.otf)', {weight: '600'});
   document.fonts.add(await police.load());
-  await Promise.all(Object.keys(CATEGORIES).map(async nom => map.addImage(nom, await icone(nom), {pixelRatio: RATIO_ICONE})));
+  await Promise.all(Object.keys(CATEGORIES).map(async nom => {
+    map.addImage(nom, await icone(nom), {pixelRatio: RATIO_ICONE});
+    await preparerBadge(nom);
+  }));
 
   map.setMissingStyleImageResolver(async id => {
-    if (!id.startsWith('station|') || map.hasImage(id)) return;
+    if (map.hasImage(id)) return;
+    if (id.startsWith('badge|')) {
+      const [, categorie, ...nom] = id.split('|');
+      if (BADGES[categorie]) map.addImage(id, badge(categorie, nom.join('|')), {pixelRatio: RATIO_ICONE});
+      return;
+    }
+    if (!id.startsWith('station|')) return;
     const [, nom, lignes] = id.split('|');
     map.addImage(id, panneauStation(nom, JSON.parse(lignes)), {pixelRatio: RATIO});
   });
@@ -131,7 +180,15 @@ export async function ajouterCalques(maplibregl, map, url) {
     'circle-stroke-color': ['case', ['==', ['get', 'principale'], 1], '#fff', '#4a4a4a'],
     'circle-stroke-width': 1.5}});
   couche({id: 'poi', type: 'symbol', 'source-layer': 'poi', minzoom: 17, filter: ['!=', ['get', 'category'], 'station'],
-    layout: {'icon-image': ['get', 'category'], 'icon-padding': 0}});
+    // à très fort zoom, les points restent tous affichés : les badges nommés passent par-dessus
+    layout: {'icon-image': ['get', 'category'], 'icon-padding': 0,
+      'icon-allow-overlap': ['step', ['zoom'], false, ZOOM_BADGES, true],
+      'icon-ignore-placement': ['step', ['zoom'], false, ZOOM_BADGES, true]}});
+  // Badge : son demi-cercle gauche recouvre le point. S'il en gêne un autre, seul le point reste.
+  couche({id: 'badges', type: 'symbol', 'source-layer': 'poi', minzoom: ZOOM_BADGES,
+    filter: ['all', ['!=', ['get', 'category'], 'station'], ['!=', ['coalesce', ['get', 'name'], ''], '']],
+    layout: {'icon-image': ['concat', 'badge|', ['get', 'category'], '|', ['get', 'name']], 'icon-anchor': 'left',
+      'icon-offset': [-11, 0], 'icon-padding': 0}});
   couche({id: 'quais', type: 'circle', 'source-layer': 'quais', minzoom: 16, paint: {
     'circle-radius': 4, 'circle-color': '#fff', 'circle-stroke-color': FONCE, 'circle-stroke-width': 3}});
   // Les stations les mieux desservies passent en premier quand les panneaux se gênent.
@@ -143,7 +200,7 @@ export async function ajouterCalques(maplibregl, map, url) {
 
   // Survol d'un commerce ou de la gare : la même icône, agrandie d'un coup, sans transition.
   const AUCUN = ['==', ['get', 'category'], ''];
-  couche({id: 'survol', type: 'symbol', 'source-layer': 'poi', filter: AUCUN,
+  couche({id: 'survol', type: 'symbol', 'source-layer': 'poi', maxzoom: ZOOM_BADGES, filter: AUCUN,
     layout: {'icon-image': ['get', 'category'], 'icon-size': 1.4, 'icon-allow-overlap': true, 'icon-ignore-placement': true}});
   for (const id of ['poi', 'gare']) {
     map.on('mousemove', id, e => {
@@ -166,15 +223,17 @@ export async function ajouterCalques(maplibregl, map, url) {
     }
   }
 
-  const cliquables = ['gare', 'arrets', 'quais', 'poi', 'lignes'];
+  const cliquables = ['gare', 'arrets', 'quais', 'badges', 'poi', 'lignes'];
   map.on('click', e => {
+    // en comparaison, les calques sont masqués à droite du séparateur (vue.js)
+    if (e.point.x > Number(map.getContainer().dataset.coupe ?? Infinity)) return;
     const objets = map.queryRenderedFeatures(e.point, {layers: cliquables});
     if (!objets.length) return;
     // le premier de la liste des calques cliquables l'emporte
     objets.sort((a, b) => cliquables.indexOf(a.layer.id) - cliquables.indexOf(b.layer.id));
     const {layer, properties, geometry} = objets[0];
     const lieu = layer.id === 'lignes' ? e.lngLat.toArray() : geometry.coordinates;
-    ouvrirFiche(maplibregl, map, {calque: layer.id, p: properties, lieu, categories: CATEGORIES,
+    ouvrirFiche(maplibregl, map, {calque: layer.id === 'badges' ? 'poi' : layer.id, p: properties, lieu, categories: CATEGORIES,
       couleurTexte, choisirLigne});
   });
   for (const id of cliquables) {

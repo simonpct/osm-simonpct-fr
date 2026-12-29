@@ -12,7 +12,7 @@ import sys
 
 from qgis.core import (
     Qgis, QgsApplication, QgsDataSourceUri, QgsFontMarkerSymbolLayer, QgsMarkerSymbol, QgsProject,
-    QgsProperty, QgsReadWriteContext, QgsSingleSymbolRenderer, QgsSymbolLayer,
+    QgsProperty, QgsReadWriteContext, QgsSingleSymbolRenderer, QgsSvgMarkerSymbolLayer, QgsSymbolLayer,
     QgsSymbolLayerUtils, QgsVectorLayer,
 )
 from qgis.PyQt.QtGui import QColor
@@ -81,6 +81,22 @@ def mobilier(project, s):
             nouvelle.setFilterExpression(filtre)
             nouvelle.setLabel(libelle)
             base.parent().appendChild(nouvelle)
+
+
+def arceaux(project):
+    """Arceaux vélo posés un à un par scripts/sql/arceaux.sql (class = bicycle_stand)."""
+    dessin = os.path.join(os.path.dirname(SYMBOLES), "arceau.svg")
+    for c in couches(project, "feature_node (middleground)"):
+        base = regle(c, "waste_basket")
+        calque = QgsSvgMarkerSymbolLayer(dessin, 1)
+        calque.setSizeUnit(Qgis.RenderUnit.MapUnits)
+        calque.setDataDefinedProperty(QgsSymbolLayer.Property.Size, QgsProperty.fromExpression("@mercator_scale"))
+        calque.setDataDefinedProperty(QgsSymbolLayer.Property.Angle, QgsProperty.fromExpression('"direction"'))
+        nouvelle = base.clone()
+        nouvelle.setSymbol(QgsMarkerSymbol([calque]))
+        nouvelle.setFilterExpression('"class" = \'bicycle_stand\'')
+        nouvelle.setLabel("bicycle_stand")
+        base.parent().appendChild(nouvelle)
 
 
 def bancs_arc_en_ciel(project):
@@ -222,6 +238,7 @@ def main(entree, sortie):
         sys.exit(f"ERREUR : lecture de {entree} impossible")
     symboles = charger_symboles()
     mobilier(project, symboles)
+    arceaux(project)
     bancs_arc_en_ciel(project)
     fleches(project, sortie)
     revetements_et_quais(project, symboles)

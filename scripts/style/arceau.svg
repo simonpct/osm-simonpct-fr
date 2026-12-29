@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="-50 -50 100 100">
+<!-- arceau vu de dessus, dans l'axe nord-sud : la barre et ses deux pieds (100 unités = 1 m) -->
+<path d="M0-36V36" fill="none" stroke="#4d5058" stroke-width="11"/>
+<g fill="#4d5058"><circle cy="-36" r="9"/><circle cy="36" r="9"/></g>
+</svg>

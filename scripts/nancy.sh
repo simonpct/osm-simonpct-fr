@@ -168,6 +168,12 @@ phase_sql() {
   bancs=$(osmium tags-filter -R "$WORK/source.osm.pbf" n/colour=rainbow -f opl | sed -n 's/^n\([0-9]*\) .*/\1/p' | paste -sd, -)
   ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
       -v ON_ERROR_STOP=1 -v bancs="{$bancs}" -f "$ROOT/scripts/sql/arc_en_ciel.sql" )
+  log "zébras et « BUS » centrés sur la chaussée cartographiée ; arceaux vélo"
+  local retouche
+  for retouche in recentrer arceaux; do
+    ( cd "$ROOT/pipeline/data" && psql -q -At -U postgres -h localhost -p 5433 -d strassenraumkarte \
+        -v ON_ERROR_STOP=1 -f "$ROOT/scripts/sql/$retouche.sql" )
+  done
   log "triangles sur les rampes des plateaux (traffic_calming=table)"
   local tables
   tables=$(osmium tags-filter -R "$WORK/source.osm.pbf" w/traffic_calming=table -f opl | sed -n 's/^w\([0-9]*\) .*/\1/p' | paste -sd, -)
